@@ -931,7 +931,7 @@ fun HomeHubScreen(
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(false to (if (isId) "Potret" else "Portrait"), true to "Landscape").forEach { (land, lbl) ->
+                        listOf(false to (if (isId) "Potret" else "Portrait"), true to (if (isId) "Lanskap" else "Landscape")).forEach { (land, lbl) ->
                             Surface(
                                 color = if (blankLandscape == land) p.accent else p.surfaceAlt,
                                 shape = RoundedCornerShape(7.dp),
@@ -982,7 +982,7 @@ fun HomeHubScreen(
 
     // OCR Progress Dialog
     state.ocrProgressLabel?.let { label ->
-        OcrProgressDialog(label = label)
+        OcrProgressDialog(label = label, isId = isId)
     }
 
     // OCR Result Dialog

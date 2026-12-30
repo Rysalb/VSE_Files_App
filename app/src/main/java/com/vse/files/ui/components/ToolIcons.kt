@@ -275,4 +275,40 @@ object ToolIcons {
             }
         }
     }
+
+    val LockOpen: ImageVector by lazy {
+        icon("LockOpen") {
+            path(stroke = strokePaint, strokeLineWidth = 1.8f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(6f, 11f); horizontalLineTo(18f); verticalLineTo(20f); horizontalLineTo(6f); close()
+                moveTo(8.5f, 11f); verticalLineTo(7.5f)
+                curveTo(8.5f, 5f, 10.2f, 3.5f, 12.2f, 3.5f)
+                curveTo(13.8f, 3.5f, 15.1f, 4.4f, 15.6f, 5.8f)
+                moveTo(12f, 14.5f); verticalLineTo(16.8f)
+            }
+        }
+    }
+
+    val WatermarkStamp: ImageVector by lazy {
+        icon("WatermarkStamp") {
+            path(stroke = strokePaint, strokeLineWidth = 1.8f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(4f, 19f); horizontalLineTo(20f)
+                moveTo(6f, 15f); horizontalLineTo(18f); verticalLineTo(12f); horizontalLineTo(6f); close()
+                moveTo(10f, 12f); verticalLineTo(9f)
+                curveTo(10f, 6.8f, 8.8f, 5f, 12f, 5f)
+                curveTo(15.2f, 5f, 14f, 6.8f, 14f, 9f); verticalLineTo(12f)
+            }
+        }
+    }
+
+    val PdfToExcel: ImageVector by lazy {
+        icon("PdfToExcel") {
+            path(stroke = strokePaint, strokeLineWidth = 1.8f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(4f, 4f); horizontalLineTo(11f); verticalLineTo(13f); horizontalLineTo(4f); close()
+                moveTo(13.5f, 8.5f); horizontalLineTo(20f); lineTo(18f, 6.5f)
+                moveTo(12.5f, 12f); horizontalLineTo(20.5f); verticalLineTo(20f); horizontalLineTo(12.5f); close()
+                moveTo(12.5f, 16f); horizontalLineTo(20.5f)
+                moveTo(16.5f, 12f); verticalLineTo(20f)
+            }
+        }
+    }
 }

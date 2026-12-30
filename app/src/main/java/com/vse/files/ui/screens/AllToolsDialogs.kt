@@ -83,7 +83,7 @@ fun OcrSourcePickerSheet(
     ) { uri ->
         if (uri != null) {
             val mime = runCatching { ctx.contentResolver.getType(uri) }.getOrNull().orEmpty()
-            val name = uri.lastPathSegment?.substringAfterLast('/')?.ifBlank { "scan_input" } ?: "scan_input"
+            val name = UniversalFileLoader.queryDisplayName(ctx, uri).ifBlank { "scan_input" }
             val isPdf = mime.contains("pdf", true) || name.endsWith(".pdf", true)
             onDismiss()
             onPickedSource(uri.toString(), if (isPdf && !name.endsWith(".pdf", true)) "$name.pdf" else name, isPdf)
@@ -158,7 +158,7 @@ fun OcrSourcePickerSheet(
  * Dialog showing OCR progress (e.g. "OCR page 2 / 5...") cleanly while Play Services runs.
  */
 @Composable
-fun OcrProgressDialog(label: String) {
+fun OcrProgressDialog(label: String, isId: Boolean = false) {
     val p = LocalVsePalette.current
     AlertDialog(
         onDismissRequest = {},
@@ -171,7 +171,8 @@ fun OcrProgressDialog(label: String) {
         },
         text = {
             Text(
-                "Processing locally with on-device ML Kit OCR. First run downloads the compact language model once via Play Services.",
+                if (isId) "Diproses langsung di perangkat dengan ML Kit OCR. Pemakaian pertama mengunduh model ringkas sekali saja lewat Google Play Services."
+                else "Processing on-device with ML Kit OCR. First run downloads the compact language model once via Google Play Services.",
                 style = MaterialTheme.typography.bodySmall,
                 color = p.mute
             )
@@ -211,7 +212,7 @@ fun OcrResultDialog(
             ) {
                 SelectionContainer {
                     Text(
-                        text = text.ifBlank { "(No text found)" },
+                        text = text.ifBlank { if (isId) "(Tidak ada teks ditemukan)" else "(No text found)" },
                         style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
                         color = p.ink,
                         modifier = Modifier.verticalScroll(rememberScrollState()).padding(12.dp)

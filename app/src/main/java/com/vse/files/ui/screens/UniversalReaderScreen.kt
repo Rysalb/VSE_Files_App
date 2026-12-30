@@ -802,7 +802,7 @@ private fun PdfReaderView(
 ) {
     val p = LocalVsePalette.current
     val ctx = LocalContext.current
-    val isIdLang = strings.pageLabel.equals("hal", ignoreCase = true) || strings.filterScans.contains("Scan", ignoreCase = true)
+    val isIdLang = strings.pageLabel.equals("hal", ignoreCase = true)
     val clipboard = LocalClipboardManager.current
     val view = LocalView.current
     val listState = rememberLazyListState()
@@ -833,6 +833,13 @@ private fun PdfReaderView(
             if (status == TextToSpeech.SUCCESS) {
                 val targetLocale = if (isIdLang) Locale("id", "ID") else Locale.US
                 inst?.language = targetLocale
+                inst?.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) {}
+                    override fun onDone(utteranceId: String?) { isSpeaking = false }
+                    @Deprecated("Deprecated in Java")
+                    override fun onError(utteranceId: String?) { isSpeaking = false }
+                    override fun onError(utteranceId: String?, errorCode: Int) { isSpeaking = false }
+                })
                 ttsReady = true
             }
         }
@@ -1080,7 +1087,7 @@ private fun PdfReaderView(
                             }
                         }
                     }
-                    // Bookmark toggle + long/count list
+                    // Bookmark toggle + separate bookmarks list chip (no nested clickables)
                     val isCurBookmarked = bookmarks.contains(currentPage - 1)
                     Surface(
                         color = if (isCurBookmarked) p.accent.copy(alpha = 0.14f) else p.panel,
@@ -1091,22 +1098,28 @@ private fun PdfReaderView(
                             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                         }
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp)) {
+                        Box(modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp), contentAlignment = Alignment.Center) {
                             Icon(
                                 if (isCurBookmarked) VseIcons.BookmarkFilled else VseIcons.BookmarkOutline,
-                                null,
+                                contentDescription = if (isIdLang) "Tandai halaman" else "Bookmark page",
                                 tint = if (isCurBookmarked) p.accentInk else p.ink,
-                                modifier = Modifier.size(13.dp)
+                                modifier = Modifier.size(14.dp)
                             )
-                            if (bookmarks.isNotEmpty()) {
-                                Spacer(Modifier.width(3.dp))
-                                Text(
-                                    "${bookmarks.size}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = p.accentInk,
-                                    modifier = Modifier.clickable { showBookmarksDialog = true }
-                                )
-                            }
+                        }
+                    }
+                    if (bookmarks.isNotEmpty()) {
+                        Surface(
+                            color = p.panel,
+                            shape = RoundedCornerShape(6.dp),
+                            border = BorderStroke(1.dp, p.border),
+                            modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable { showBookmarksDialog = true }
+                        ) {
+                            Text(
+                                "${bookmarks.size}★",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = p.accentInk,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp)
+                            )
                         }
                     }
                     if (showTextSelectMode && !isIndexing) {
@@ -2518,7 +2531,7 @@ private fun SlideCanvasCard(
             .fillMaxWidth()
             .aspectRatio(aspectRatio),
         color = slideBg,
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(2.dp),
         border = BorderStroke(1.dp, p.border)
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize().clipToBounds()) {
@@ -2535,7 +2548,8 @@ private fun SlideCanvasCard(
             val canvasH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
             // Exact physical slide scaling: pixels per PowerPoint point
             val pxPerPt = canvasW / slideWidthPt.coerceAtLeast(320f)
-            val slideIsDark = bgBmp != null || isDarkColor(slideBg)
+            // Do not blindly treat every slide background image as dark (light corporate templates exist!)
+            val slideIsDark = isDarkColor(slideBg)
 
             fun ptToSp(pt: Float) = with(density) { (pt.coerceIn(4f, 120f) * pxPerPt).toSp() }
 

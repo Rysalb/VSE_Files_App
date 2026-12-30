@@ -458,7 +458,6 @@ object OoxmlParsers {
                 is XmlToken.StartTag -> if (tok.localName == "t") inT = true
                 is XmlToken.Text -> if (inT) sb.append(tok.content)
                 is XmlToken.EndTag -> if (tok.localName == "t") inT = false
-                else -> Unit
             }
         }
         return sb.toString().trim()
@@ -498,7 +497,6 @@ object OoxmlParsers {
                         }
                     }
                 }
-                else -> Unit
             }
         }
         return out
@@ -879,7 +877,7 @@ object OoxmlParsers {
                         tok.attributes["cy"]?.toLongOrNull()?.takeIf { it > 0 }?.let { slideHeightEmu = it }
                     }
                     "sldId" -> {
-                        val rId = tok.attributes["id"] ?: tok.attributes["r:id"]
+                        val rId = tok.attributes["r:id"] ?: tok.attributes["id"]
                         val target = rId?.let { presRels[it] }
                         if (target != null) {
                             orderedSlidePaths.add(resolveRelativeTarget("ppt", target))
@@ -1473,10 +1471,10 @@ object OoxmlParsers {
                             .forEach { slot -> tok.attributes[slot]?.let { activeColorMap[slot] = it } }
                     }
                     "txStyles" -> inTxStyles = !tok.isSelfClosing
-                    "titleStyle" -> if (inTxStyles) txStyleKind = "title"
-                    "bodyStyle" -> if (inTxStyles) txStyleKind = "body"
-                    "bg" -> inBg = !tok.isSelfClosing
-                    "bgPr" -> if (inBg) inBgPr = !tok.isSelfClosing
+                    "titleStyle" -> if (inTxStyles && !tok.isSelfClosing) txStyleKind = "title"
+                    "bodyStyle" -> if (inTxStyles && !tok.isSelfClosing) txStyleKind = "body"
+                    "bg" -> if (!tok.isSelfClosing) { inBg = true; inNoFill = false }
+                    "bgPr" -> if (inBg && !tok.isSelfClosing) inBgPr = true
                     "grpSp" -> {
                         if (!tok.isSelfClosing) {
                             grpStack.addLast(GroupTransform(0f, 0f, 1f, 1f, 0f, 0f, 1f, 1f))
@@ -1489,22 +1487,22 @@ object OoxmlParsers {
                             gChOffX = 0f; gChOffY = 0f; gChExtX = 1f; gChExtY = 1f
                         }
                     }
-                    "sp" -> {
+                    "sp" -> if (!tok.isSelfClosing) {
                         inSp = true
                         resetShapeDefaults()
                     }
-                    "pic" -> {
+                    "pic" -> if (!tok.isSelfClosing) {
                         inPic = true
                         hasExplicitXfrm = false
                         rawX = 0f; rawY = 0f; rawW = 0f; rawH = 0f; rotDeg = 0f
                         picBlipName = null; picBlipBytes = null
-                        inSpPr = false; inXfrm = false; inLn = false; inEffectLst = false
+                        inSpPr = false; inXfrm = false; inLn = false; inEffectLst = false; inNoFill = false
                     }
-                    "graphicFrame" -> {
+                    "graphicFrame" -> if (!tok.isSelfClosing) {
                         inGraphicFrame = true
                         hasExplicitXfrm = false
                         rawX = 0f; rawY = 0f; rawW = 0f; rawH = 0f; rotDeg = 0f
-                        inXfrm = false
+                        inXfrm = false; inNoFill = false
                     }
                     "tbl" -> if (inGraphicFrame && !tok.isSelfClosing) {
                         inTable = true
@@ -1584,7 +1582,7 @@ object OoxmlParsers {
                             borderHex = null
                             borderWidthPt = 0f
                         }
-                        inNoFill = true
+                        if (!tok.isSelfClosing) inNoFill = true
                     }
                     "solidFill" -> if (!inEffectLst && !tok.isSelfClosing) inSolidFill = true
                     "gradFill" -> if (!inEffectLst && !tok.isSelfClosing) {
@@ -1654,7 +1652,7 @@ object OoxmlParsers {
                     "shade" -> if (activeColorHex != null) {
                         tok.attributes["val"]?.toFloatOrNull()?.let { activeShade = it / 100000f }
                     }
-                    "p" -> if (inSp && !inTable) {
+                    "p" -> if (inSp && !inTable && !tok.isSelfClosing) {
                         inParagraph = true
                         align = "l"
                         pLevel = 0
@@ -1703,7 +1701,7 @@ object OoxmlParsers {
                             }
                         }
                     }
-                    "r" -> if (inParagraph) {
+                    "r" -> if (inParagraph && !tok.isSelfClosing) {
                         inRun = true
                         runBold = false
                         runItalic = false
@@ -1712,7 +1710,7 @@ object OoxmlParsers {
                         runColor = null
                         textBuf.clear()
                     }
-                    "fld" -> if (inParagraph) {
+                    "fld" -> if (inParagraph && !tok.isSelfClosing) {
                         inFld = true
                         fldType = tok.attributes["type"].orEmpty()
                         inRun = true
@@ -1767,7 +1765,7 @@ object OoxmlParsers {
                     "ln" -> inLn = false
                     "lnSpc" -> inLnSpc = false
                     "bgPr" -> inBgPr = false
-                    "bg" -> inBg = false
+                    "bg" -> { inBg = false; inNoFill = false }
                     "txStyles" -> { inTxStyles = false; txStyleKind = "" }
                     "titleStyle", "bodyStyle" -> if (inTxStyles) txStyleKind = ""
                     "lstStyle" -> inLstStyle = false
@@ -1838,7 +1836,9 @@ object OoxmlParsers {
                             fldType = ""
                         }
                     }
-                    "p" -> if (inParagraph) {
+                    "p" -> if (inTblCell) {
+                        if (tblCellBuf.isNotEmpty() && !tblCellBuf.endsWith("\n")) tblCellBuf.append('\n')
+                    } else if (inParagraph) {
                         val hasContent = runs.any { it.text.isNotEmpty() }
                         if (hasContent) {
                             val inhPh = lookupInheritedPh(phType, phIdx)

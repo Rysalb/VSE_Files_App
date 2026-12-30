@@ -1,5 +1,6 @@
 package com.vse.files.ui.strings
 
+import com.vse.files.BuildConfig
 import com.vse.files.data.AppLanguage
 import com.vse.files.domain.FilterPreset
 
@@ -520,7 +521,7 @@ object StringsProvider {
         override val settingsCacheClearedMsg: (String) -> String = { mb -> "Cleared $mb of temporary cache" }
         override val settingsResetDefaults = "Reset preferences"
         override val settingsResetDoneMsg = "Preferences restored to defaults"
-        override val settingsVersionLabel = "Version 1.0.0"
+        override val settingsVersionLabel = "Version ${BuildConfig.VERSION_NAME}"
         override val settingsOfflineNote = "Local processing · Camera permission only (AI scan uses Play Services)"
         override val settingsOpenDesc = "Settings"
         override val settingsScannerEngine = "Scanner engine"
@@ -822,7 +823,7 @@ object StringsProvider {
         override val settingsCacheClearedMsg: (String) -> String = { mb -> "Cache dibersihkan ($mb)" }
         override val settingsResetDefaults = "Reset pengaturan"
         override val settingsResetDoneMsg = "Pengaturan dikembalikan ke bawaan"
-        override val settingsVersionLabel = "Versi 1.0.0"
+        override val settingsVersionLabel = "Versi ${BuildConfig.VERSION_NAME}"
         override val settingsOfflineNote = "Pemrosesan lokal · Hanya izin kamera (scan AI via Play Services)"
         override val settingsOpenDesc = "Pengaturan"
         override val settingsScannerEngine = "Mesin pemindai"

@@ -330,7 +330,7 @@ object UniversalFileLoader {
         dest
     }
 
-    private fun queryDisplayName(context: Context, uri: Uri): String {
+    fun queryDisplayName(context: Context, uri: Uri): String {
         if (uri.scheme == "file" && uri.path != null) {
             return File(uri.path!!).name
         }

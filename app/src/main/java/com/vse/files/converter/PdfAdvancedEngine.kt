@@ -25,6 +25,8 @@ import com.tom_roush.pdfbox.pdmodel.interactive.form.PDCheckBox
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDChoice
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDRadioButton
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDTextField
+import com.tom_roush.pdfbox.util.Matrix
+import com.vse.files.domain.PdfPageCoordMath
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -218,7 +220,9 @@ object PdfAdvancedEngine {
             ParcelFileDescriptor.open(inputPdf, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
                 PdfRenderer(pfd).use { renderer ->
                     PDDocument.load(inputPdf).use { srcDoc ->
+                        require(!srcDoc.isEncrypted) { "Decrypt password-protected PDF before redacting" }
                         PDDocument().use { dstDoc ->
+                            srcDoc.documentInformation?.let { dstDoc.documentInformation = it }
                             val total = srcDoc.numberOfPages
                             for (pIdx in 0 until total) {
                                 val boxes = byPage[pIdx]
@@ -241,35 +245,38 @@ object PdfAdvancedEngine {
                                         }
                                     }
 
-                                    val canvas = Canvas(bmp)
-                                    val fillPaint = Paint().apply {
-                                        color = Color.BLACK
-                                        style = Paint.Style.FILL
-                                    }
-                                    val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                                        color = Color.WHITE
-                                        typeface = Typeface.DEFAULT_BOLD
-                                        textAlign = Paint.Align.CENTER
-                                    }
+                                    val jpegOut = ByteArrayOutputStream()
+                                    try {
+                                        val canvas = Canvas(bmp)
+                                        val fillPaint = Paint().apply {
+                                            color = Color.BLACK
+                                            style = Paint.Style.FILL
+                                        }
+                                        val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                            color = Color.WHITE
+                                            typeface = Typeface.DEFAULT_BOLD
+                                            textAlign = Paint.Align.CENTER
+                                        }
 
-                                    for (b in boxes) {
-                                        val left = (b.normX.coerceIn(0f, 1f) * bmp.width)
-                                        val top = (b.normY.coerceIn(0f, 1f) * bmp.height)
-                                        val right = ((b.normX + b.normW).coerceIn(0f, 1f) * bmp.width)
-                                        val bottom = ((b.normY + b.normH).coerceIn(0f, 1f) * bmp.height)
-                                        if (right > left + 2f && bottom > top + 2f) {
-                                            canvas.drawRect(left, top, right, bottom, fillPaint)
-                                            if (b.showLabel && b.label.isNotBlank() && (bottom - top) >= 26f && (right - left) >= 80f) {
-                                                labelPaint.textSize = min((bottom - top) * 0.42f, 24f).coerceAtLeast(10f)
-                                                val cy = (top + bottom) * 0.5f - (labelPaint.descent() + labelPaint.ascent()) * 0.5f
-                                                canvas.drawText(b.label, (left + right) * 0.5f, cy, labelPaint)
+                                        for (b in boxes) {
+                                            val left = (b.normX.coerceIn(0f, 1f) * bmp.width)
+                                            val top = (b.normY.coerceIn(0f, 1f) * bmp.height)
+                                            val right = ((b.normX + b.normW).coerceIn(0f, 1f) * bmp.width)
+                                            val bottom = ((b.normY + b.normH).coerceIn(0f, 1f) * bmp.height)
+                                            if (right > left + 2f && bottom > top + 2f) {
+                                                canvas.drawRect(left, top, right, bottom, fillPaint)
+                                                if (b.showLabel && b.label.isNotBlank() && (bottom - top) >= 26f && (right - left) >= 80f) {
+                                                    labelPaint.textSize = min((bottom - top) * 0.42f, 24f).coerceAtLeast(10f)
+                                                    val cy = (top + bottom) * 0.5f - (labelPaint.descent() + labelPaint.ascent()) * 0.5f
+                                                    canvas.drawText(b.label, (left + right) * 0.5f, cy, labelPaint)
+                                                }
                                             }
                                         }
-                                    }
 
-                                    val jpegOut = ByteArrayOutputStream()
-                                    bmp.compress(Bitmap.CompressFormat.JPEG, 92, jpegOut)
-                                    bmp.recycle()
+                                        bmp.compress(Bitmap.CompressFormat.JPEG, 92, jpegOut)
+                                    } finally {
+                                        bmp.recycle()
+                                    }
 
                                     val newPage = PDPage(PDRectangle(ptW, ptH))
                                     dstDoc.addPage(newPage)
@@ -307,17 +314,18 @@ object PdfAdvancedEngine {
                     if (pIdx !in 0 until doc.numberOfPages) continue
                     val page = doc.getPage(pIdx)
                     val box = page.cropBox ?: page.mediaBox ?: PDRectangle.A4
-                    val originX = box.lowerLeftX
-                    val originY = box.lowerLeftY
-                    val pw = box.width
-                    val ph = box.height
+                    val xform = PdfPageCoordMath.visualToPageTransform(page.rotation, box.lowerLeftX, box.lowerLeftY, box.width, box.height)
+                    val pw = xform.visualWidth
+                    val ph = xform.visualHeight
 
                     PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
+                        cs.saveGraphicsState()
+                        cs.transform(Matrix(xform.a, xform.b, xform.c, xform.d, xform.e, xform.f))
                         for (item in items) {
-                            val rx = originX + item.normX.coerceIn(0f, 0.98f) * pw
+                            val rx = item.normX.coerceIn(0f, 0.98f) * pw
                             val rw = (item.normW.coerceIn(0.04f, 1f) * pw)
                             val rh = (item.normH.coerceIn(0.02f, 1f) * ph)
-                            val ry = originY + ph - (item.normY.coerceIn(0f, 0.98f) * ph) - rh
+                            val ry = ph - (item.normY.coerceIn(0f, 0.98f) * ph) - rh
 
                             if (item.coverBgHex.isNotBlank()) {
                                 val bg = parseHexRgbFloats(item.coverBgHex, defaultRgb = 0xFFFFFF)
@@ -347,6 +355,7 @@ object PdfAdvancedEngine {
                                 }
                             }
                         }
+                        cs.restoreGraphicsState()
                     }
                 }
                 val total = doc.numberOfPages
@@ -427,6 +436,7 @@ object PdfAdvancedEngine {
             PDDocument.load(inputPdf).use { doc ->
                 val form = doc.documentCatalog?.acroForm ?: error("PDF has no interactive AcroForm fields")
                 form.needAppearances = true
+                val failedFields = ArrayList<String>()
                 for ((name, rawVal) in values) {
                     val field = form.getField(name) ?: continue
                     if (field.isReadOnly) continue
@@ -437,7 +447,10 @@ object PdfAdvancedEngine {
                             is PDRadioButton -> if (rawVal.isNotBlank()) field.setValue(rawVal)
                             is PDChoice -> if (rawVal.isNotBlank()) field.setValue(rawVal)
                         }
-                    }
+                    }.onFailure { failedFields.add(name) }
+                }
+                require(failedFields.isEmpty()) {
+                    "Could not update form field(s): ${failedFields.joinToString(", ")}"
                 }
                 val total = doc.numberOfPages
                 doc.save(outputPdf)
@@ -529,7 +542,10 @@ object PdfAdvancedEngine {
                             val px = box.lowerLeftX + c.normX.coerceIn(0.02f, 0.94f) * pw
                             val py = box.lowerLeftY + (1f - c.normY.coerceIn(0.02f, 0.94f)) * ph
                             rectangle = PDRectangle(px, py - 20f, 20f, 20f)
-                            cosObject.setString(COSName.M, c.timestamp)
+                            val pdfDate = if (c.timestamp.startsWith("D:")) c.timestamp else {
+                                "D:" + SimpleDateFormat("yyyyMMddHHmmss'Z'", Locale.ROOT).format(Date())
+                            }
+                            cosObject.setString(COSName.M, pdfDate)
                         }
                         createdById[c.id] = ann
                         kept.add(ann)
@@ -617,15 +633,16 @@ object PdfAdvancedEngine {
                     if (pIdx !in 0 until doc.numberOfPages) continue
                     val page = doc.getPage(pIdx)
                     val box = page.cropBox ?: page.mediaBox ?: PDRectangle.A4
-                    val ox = box.lowerLeftX
-                    val oy = box.lowerLeftY
-                    val pw = box.width
-                    val ph = box.height
+                    val xform = PdfPageCoordMath.visualToPageTransform(page.rotation, box.lowerLeftX, box.lowerLeftY, box.width, box.height)
+                    val pw = xform.visualWidth
+                    val ph = xform.visualHeight
 
                     for (stroke in pageStrokes) {
                         if (stroke.points.size < 2) continue
                         val rgb = parseHexRgbFloats(stroke.colorHex, defaultRgb = 0xFACC15)
                         PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
+                            cs.saveGraphicsState()
+                            cs.transform(Matrix(xform.a, xform.b, xform.c, xform.d, xform.e, xform.f))
                             if (stroke.isHighlighter) {
                                 val gs = PDExtendedGraphicsState().apply {
                                     strokingAlphaConstant = 0.36f
@@ -638,17 +655,18 @@ object PdfAdvancedEngine {
                             cs.setLineJoinStyle(1) // round join
                             val first = stroke.points.first()
                             cs.moveTo(
-                                ox + first.first.coerceIn(0f, 1f) * pw,
-                                oy + (1f - first.second.coerceIn(0f, 1f)) * ph
+                                first.first.coerceIn(0f, 1f) * pw,
+                                (1f - first.second.coerceIn(0f, 1f)) * ph
                             )
                             for (i in 1 until stroke.points.size) {
                                 val pt = stroke.points[i]
                                 cs.lineTo(
-                                    ox + pt.first.coerceIn(0f, 1f) * pw,
-                                    oy + (1f - pt.second.coerceIn(0f, 1f)) * ph
+                                    pt.first.coerceIn(0f, 1f) * pw,
+                                    (1f - pt.second.coerceIn(0f, 1f)) * ph
                                 )
                             }
                             cs.stroke()
+                            cs.restoreGraphicsState()
                         }
                     }
                 }
@@ -706,18 +724,20 @@ object PdfAdvancedEngine {
                     if (pIdx !in 0 until doc.numberOfPages) continue
                     val page = doc.getPage(pIdx)
                     val box = page.cropBox ?: page.mediaBox ?: PDRectangle.A4
-                    val ox = box.lowerLeftX; val oy = box.lowerLeftY
-                    val pw = box.width; val ph = box.height
+                    val xform = PdfPageCoordMath.visualToPageTransform(page.rotation, box.lowerLeftX, box.lowerLeftY, box.width, box.height)
+                    val pw = xform.visualWidth; val ph = xform.visualHeight
                     PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
+                        cs.saveGraphicsState()
+                        cs.transform(Matrix(xform.a, xform.b, xform.c, xform.d, xform.e, xform.f))
                         for (sh in list) {
                             val rgb = parseHexRgbFloats(sh.colorHex, defaultRgb = 0xB93122)
                             cs.setStrokingColor(rgb[0], rgb[1], rgb[2])
                             cs.setLineWidth(sh.strokeWidthPt.coerceIn(1f, 12f))
                             cs.setLineCapStyle(1); cs.setLineJoinStyle(1)
-                            val px1 = ox + sh.x1.coerceIn(0f, 1f) * pw
-                            val py1 = oy + (1f - sh.y1.coerceIn(0f, 1f)) * ph
-                            val px2 = ox + sh.x2.coerceIn(0f, 1f) * pw
-                            val py2 = oy + (1f - sh.y2.coerceIn(0f, 1f)) * ph
+                            val px1 = sh.x1.coerceIn(0f, 1f) * pw
+                            val py1 = (1f - sh.y1.coerceIn(0f, 1f)) * ph
+                            val px2 = sh.x2.coerceIn(0f, 1f) * pw
+                            val py2 = (1f - sh.y2.coerceIn(0f, 1f)) * ph
                             when (sh.kind) {
                                 PdfShapeKind.RECT -> {
                                     cs.addRect(min(px1, px2), min(py1, py2), kotlin.math.abs(px2 - px1), kotlin.math.abs(py2 - py1))
@@ -752,6 +772,7 @@ object PdfAdvancedEngine {
                                 }
                             }
                         }
+                        cs.restoreGraphicsState()
                     }
                 }
                 val total = doc.numberOfPages
@@ -780,14 +801,20 @@ object PdfAdvancedEngine {
                 val pIdx = pageIndex.coerceIn(0, (doc.numberOfPages - 1).coerceAtLeast(0))
                 val page = doc.getPage(pIdx)
                 val box = page.cropBox ?: page.mediaBox ?: PDRectangle.A4
+                val xform = PdfPageCoordMath.visualToPageTransform(page.rotation, box.lowerLeftX, box.lowerLeftY, box.width, box.height)
+                val pw = xform.visualWidth
+                val ph = xform.visualHeight
                 val imgObj = PDImageXObject.createFromByteArray(doc, imageBytes, "img_overlay.png")
-                val drawW = (box.width * normW.coerceIn(0.1f, 0.92f))
+                val drawW = (pw * normW.coerceIn(0.1f, 0.92f))
                 val aspect = imgObj.height.coerceAtLeast(1).toFloat() / imgObj.width.coerceAtLeast(1).toFloat()
-                val drawH = (drawW * aspect).coerceAtMost(box.height * 0.8f)
-                val px = box.lowerLeftX + normX.coerceIn(0f, 0.9f) * box.width
-                val py = box.lowerLeftY + box.height - (normY.coerceIn(0f, 0.9f) * box.height) - drawH
+                val drawH = (drawW * aspect).coerceAtMost(ph * 0.8f)
+                val px = normX.coerceIn(0f, 0.9f) * pw
+                val py = (ph - (normY.coerceIn(0f, 0.9f) * ph) - drawH).coerceAtLeast(0f)
                 PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
-                    cs.drawImage(imgObj, px, py.coerceAtLeast(box.lowerLeftY), drawW, drawH)
+                    cs.saveGraphicsState()
+                    cs.transform(Matrix(xform.a, xform.b, xform.c, xform.d, xform.e, xform.f))
+                    cs.drawImage(imgObj, px, py, drawW, drawH)
+                    cs.restoreGraphicsState()
                 }
                 val total = doc.numberOfPages
                 doc.save(outputPdf)
@@ -809,19 +836,19 @@ object PdfAdvancedEngine {
         singlePageIndex: Int? = null
     ): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
-            require(leftFrac + rightFrac < 0.85f && topFrac + bottomFrac < 0.85f) {
-                "Crop margins are too large"
-            }
+            // Validates bounds up-front regardless of rotation
+            PdfPageCoordMath.mapVisualCropFractionsToPage(leftFrac, topFrac, rightFrac, bottomFrac, 0)
             outputPdf.parentFile?.mkdirs()
             PDDocument.load(inputPdf).use { doc ->
                 for (i in 0 until doc.numberOfPages) {
                     if (singlePageIndex != null && i != singlePageIndex) continue
                     val page = doc.getPage(i)
                     val m = page.cropBox ?: page.mediaBox ?: PDRectangle.A4
-                    val newLlx = m.lowerLeftX + m.width * leftFrac.coerceIn(0f, 0.4f)
-                    val newLly = m.lowerLeftY + m.height * bottomFrac.coerceIn(0f, 0.4f)
-                    val newUrx = m.upperRightX - m.width * rightFrac.coerceIn(0f, 0.4f)
-                    val newUry = m.upperRightY - m.height * topFrac.coerceIn(0f, 0.4f)
+                    val fr = PdfPageCoordMath.mapVisualCropFractionsToPage(leftFrac, topFrac, rightFrac, bottomFrac, page.rotation)
+                    val newLlx = m.lowerLeftX + m.width * fr.left
+                    val newLly = m.lowerLeftY + m.height * fr.bottom
+                    val newUrx = m.upperRightX - m.width * fr.right
+                    val newUry = m.upperRightY - m.height * fr.top
                     if (newUrx > newLlx + 40f && newUry > newLly + 40f) {
                         page.cropBox = PDRectangle(newLlx, newLly, newUrx - newLlx, newUry - newLly)
                     }

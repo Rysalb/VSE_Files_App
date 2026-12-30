@@ -289,7 +289,7 @@ fun PdfRedactPanel(
                 })
                 Text(if (isId) "Tampilkan label REDACTED" else "Show REDACTED label", style = MaterialTheme.typography.bodySmall, color = palette.ink)
             }
-            Text("${boxes.size} box", style = MaterialTheme.typography.labelMedium, color = palette.mute)
+            Text(if (isId) "${boxes.size} kotak" else "${boxes.size} box(es)", style = MaterialTheme.typography.labelMedium, color = palette.mute)
         }
 
         Button(
@@ -689,7 +689,7 @@ fun PdfCommentsPanel(
                 pageIdx = it
                 replyTargetId = null
             }
-            Text("${comments.size} note(s)", style = MaterialTheme.typography.labelMedium, color = palette.mute)
+            Text(if (isId) "${comments.size} catatan" else "${comments.size} note(s)", style = MaterialTheme.typography.labelMedium, color = palette.mute)
         }
 
         Surface(

@@ -60,7 +60,13 @@ object WordMailMergeEngine {
             buildDataSetFromGrid(fileName, rawRows)
         } else {
             val text = bytes.toString(StandardCharsets.UTF_8).removePrefix("\uFEFF")
-            val delim = if (lower.endsWith(".tsv") || (!lower.endsWith(".csv") && text.lineSequence().firstOrNull()?.contains('\t') == true)) '\t' else ','
+            val firstLine = text.lineSequence().firstOrNull().orEmpty()
+            val delim = when {
+                lower.endsWith(".tsv") -> '\t'
+                firstLine.contains('\t') && !lower.endsWith(".csv") -> '\t'
+                firstLine.count { it == ';' } > firstLine.count { it == ',' } -> ';'
+                else -> ','
+            }
             val grid = parseDelimitedLines(text, delim)
             buildDataSetFromGrid(fileName, grid)
         }
@@ -68,7 +74,14 @@ object WordMailMergeEngine {
 
     private fun buildDataSetFromGrid(fileName: String, grid: List<List<String>>): MailMergeDataSet {
         require(grid.isNotEmpty()) { "Data file is empty" }
-        val headers = grid.first().mapIndexed { idx, h -> h.trim().ifEmpty { "Column${idx + 1}" } }
+        val seen = HashMap<String, Int>()
+        val headers = grid.first().mapIndexed { idx, h ->
+            val base = h.trim().ifEmpty { "Column${idx + 1}" }
+            val key = base.lowercase(Locale.ROOT)
+            val count = (seen[key] ?: 0) + 1
+            seen[key] = count
+            if (count == 1) base else "${base}_$count"
+        }
         require(headers.isNotEmpty()) { "No header columns found" }
         val rows = grid.drop(1)
             .filter { row -> row.any { it.isNotBlank() } }
@@ -133,11 +146,57 @@ object WordMailMergeEngine {
         }
     }
 
+    /**
+     * Replaces `{{field}}` placeholders even when Microsoft Word splits a single token across
+     * multiple `<w:r>` runs (e.g. `["{{", "Name", "}}"]`), preserving each run's styling.
+     */
+    fun replaceAcrossRuns(runs: List<TextRun>, row: Map<String, String>): List<TextRun> {
+        if (runs.isEmpty()) return runs
+        val full = runs.joinToString("") { it.text }
+        if (!full.contains("{{")) return runs
+        val normMap = row.entries.associate { it.key.trim().lowercase(Locale.ROOT) to it.value }
+        val matches = PLACEHOLDER_REGEX.findAll(full).toList()
+        if (matches.isEmpty()) return runs
+
+        val out = runs.map { it.copy(text = it.text) }.toMutableList()
+        // Replace from end to start so character indices into `full` stay stable
+        for (match in matches.asReversed()) {
+            val key = match.groupValues[1].trim().lowercase(Locale.ROOT)
+            val replacement = normMap[key] ?: continue
+            val mStart = match.range.first
+            val mEnd = match.range.last + 1
+
+            var cursor = 0
+            var inserted = false
+            for (i in out.indices) {
+                val rText = out[i].text
+                val rStart = cursor
+                val rEnd = cursor + rText.length
+                cursor = rEnd
+                if (rEnd <= mStart || rStart >= mEnd) continue
+
+                val localStart = (mStart - rStart).coerceIn(0, rText.length)
+                val localEnd = (mEnd - rStart).coerceIn(0, rText.length)
+                val prefix = rText.substring(0, localStart)
+                val suffix = rText.substring(localEnd)
+                out[i] = out[i].copy(
+                    text = if (!inserted) {
+                        inserted = true
+                        prefix + replacement + suffix
+                    } else {
+                        prefix + suffix
+                    }
+                )
+            }
+        }
+        return out.filter { it.text.isNotEmpty() }.ifEmpty { listOf(runs.first().copy(text = "")) }
+    }
+
     fun applyRowToBlocks(blocks: List<WordBlock>, row: Map<String, String>): List<WordBlock> {
         return blocks.map { b ->
             when (b) {
-                is WordBlock.Heading -> b.copy(runs = b.runs.map { it.copy(text = replacePlaceholders(it.text, row)) })
-                is WordBlock.Paragraph -> b.copy(runs = b.runs.map { it.copy(text = replacePlaceholders(it.text, row)) })
+                is WordBlock.Heading -> b.copy(runs = replaceAcrossRuns(b.runs, row))
+                is WordBlock.Paragraph -> b.copy(runs = replaceAcrossRuns(b.runs, row))
                 is WordBlock.Table -> b.copy(rows = b.rows.map { r -> r.map { c -> replacePlaceholders(c, row) } })
                 is WordBlock.EmbeddedImage -> b
             }

@@ -3,20 +3,20 @@
 **View · Scan · Edit. Studio dokumen offline ringan untuk Android.**  
 **View · Scan · Edit. Lightweight offline document studio for Android.**
 
-[![Version](https://img.shields.io/badge/version-1.3.0-B83222)](https://github.com/Rysalb/VSE_Files_App/releases/tag/v1.3.0)
+[![Version](https://img.shields.io/badge/version-1.3.1-B83222)](https://github.com/Rysalb/VSE_Files_App/releases/tag/v1.3.1)
 [![Platform](https://img.shields.io/badge/Android-8.0%2B%20(API%2026–35)-141518)](https://developer.android.com)
-[![APK](https://img.shields.io/badge/Release%20APK-9.17%20MB-2D6A4F)](https://github.com/Rysalb/VSE_Files_App/releases/tag/v1.3.0)
+[![APK](https://img.shields.io/badge/Release%20APK-9.19%20MB-2D6A4F)](https://github.com/Rysalb/VSE_Files_App/releases/tag/v1.3.1)
 [![Offline](https://img.shields.io/badge/processing-on--device-1D4ED8)](#privasi--izin)
 
-[Bahasa Indonesia](#bahasa-indonesia) · [English](#english) · [Download v1.3.0](https://github.com/Rysalb/VSE_Files_App/releases/tag/v1.3.0)
+[Bahasa Indonesia](#bahasa-indonesia) · [English](#english) · [Download v1.3.1](https://github.com/Rysalb/VSE_Files_App/releases/tag/v1.3.1)
 
 ---
 
 ## Screenshot preview
 
-| Beranda Hub (Terang · EN) | Semua Alat (Terang · EN) | Semua Alat + OCR (Gelap · ID) |
+| Beranda Hub (Terang · EN) | Semua Alat (Terang · EN) | Keamanan, OCR & Privasi (EN) |
 | :---: | :---: | :---: |
-| <img src="docs/screenshots/home-light-en.png" width="220" alt="Home Hub Light Mode" /> | <img src="docs/screenshots/tools-hub-light.png" width="220" alt="All Tools Light Mode" /> | <img src="docs/screenshots/tools-hub-ocr-dark-id.png" width="220" alt="All Tools OCR Dark Mode ID" /> |
+| <img src="docs/screenshots/home-light-en.png" width="220" alt="Home Hub Light Mode" /> | <img src="docs/screenshots/tools-hub-light.png" width="220" alt="All Tools Light Mode" /> | <img src="docs/screenshots/tools-hub-ocr-dark-id.png" width="220" alt="All Tools Security OCR and Privacy" /> |
 
 | Pengaturan (Pemindai & PDF) | PowerPoint WYSIWYG (.pptx) | Studio PDF & Konversi |
 | :---: | :---: | :---: |
@@ -26,7 +26,7 @@
 
 ## Bahasa Indonesia
 
-**VSE Files** (*View, Scan, Edit*) adalah aplikasi Android native berbasis **Kotlin + Jetpack Compose** dalam satu APK berukuran **9.17 MB** (R8 Release, bertanda tangan) dengan desain editorial **Warm Paper / Obsidian**, navigasi bawah 4 tab + tombol **Scan** tengah, **Katalog Semua Alat 30 utility dengan pencarian, filter kategori & ikon dokumen berlapis**, **OCR ringan Play Services** (**Ekstrak Teks** & **Searchable PDF**), **Scan KTP / ID 2 sisi → 1 A4**, **Pemindai QR/Barcode**, Tempat Sampah 30 hari, **PDF → Excel & Buat PDF Kosong**, pembaca imersif (**Terang / Sepia / Nyaman / Abu / Malam**, **Scroll / Geser**, **Bookmark**, **Daftar Isi TOC**, **Baca dengan Suara TTS**, **Scrubber**), serta editor **PDF** dan **Word**.
+**VSE Files** (*View, Scan, Edit*) adalah aplikasi Android native berbasis **Kotlin + Jetpack Compose** dalam satu APK berukuran **9.19 MB** (R8 Release, bertanda tangan) dengan desain editorial **Warm Paper / Obsidian**, navigasi bawah 4 tab + tombol **Scan** tengah, **Katalog Semua Alat 30 utility dengan pencarian, filter kategori & ikon dokumen berlapis**, **OCR ringan Play Services** (**Ekstrak Teks** & **PDF Bisa Dicari**), **Pindai KTP / ID 2 sisi → 1 A4**, **Pemindai QR/Barcode**, Tempat Sampah 30 hari atomik, **PDF → Excel & Buat PDF Kosong**, pembaca imersif (**Terang / Sepia / Nyaman / Abu / Malam**, **Scroll / Geser**, **Bookmark**, **Daftar Isi TOC**, **Baca dengan Suara TTS**, **Scrubber**), serta editor **PDF** dan **Word**.
 
 Seluruh parser OOXML/OLE2/PDF, koreksi perspektif homografi, filter dokumen, evaluator rumus spreadsheet, dan konverter file berjalan **100% di perangkat**. Modul AI Google ML Kit diunduh satu kali oleh Google Play Services (tidak memerlukan akun atau unggah dokumen).
 
@@ -80,23 +80,23 @@ Seluruh parser OOXML/OLE2/PDF, koreksi perspektif homografi, filter dokumen, eva
 | `JSON`, `XML`, `TXT` / Kode | `PDF`, `DOCX` |
 | Gambar (`PNG`/`JPG`/`WEBP`/dll.) | `PDF`, `DOCX` |
 
-### Unduh & Pasang (v1.3.0)
+### Unduh & Pasang (v1.3.1)
 
-1. Buka halaman [Releases v1.3.0](https://github.com/Rysalb/VSE_Files_App/releases/tag/v1.3.0).
-2. Unduh **`VSE-Files-v1.3.0-release.apk`** (`9.17 MB`, Android 8.0 / API 26 atau lebih baru).
+1. Buka halaman [Releases v1.3.1](https://github.com/Rysalb/VSE_Files_App/releases/tag/v1.3.1).
+2. Unduh **`VSE-Files-v1.3.1-release.apk`** (`9.19 MB`, Android 8.0 / API 26 atau lebih baru).
 3. Verifikasi checksum SHA-256 (opsional):
    ```powershell
-   Get-FileHash .\VSE-Files-v1.3.0-release.apk -Algorithm SHA256
+   Get-FileHash .\VSE-Files-v1.3.1-release.apk -Algorithm SHA256
    ```
    ```text
-   11DE3347CA31DB29E807206EE238991176F5D5A200F7C31033F73ECED4822C3B
+   3E6A95BC15EAB8D7C48808138636EEF139436E7198CF2599309B2154729210A0
    ```
 4. Pasang langsung di smartphone (izinkan *Install unknown apps* bila diminta), atau lewat ADB:
    ```bash
-   adb install -r VSE-Files-v1.3.0-release.apk
+   adb install -r VSE-Files-v1.3.1-release.apk
    ```
 
-> **Catatan tanda tangan:** Rilis v1.3.0 ditandatangani menggunakan sertifikat pengujian lokal (*sideload certificate*) agar dapat langsung dipasang tanpa perlu menandatangani ulang. Untuk publikasi Play Store, tanda tangani ulang dengan keystore rilis pribadi Anda.
+> **Catatan tanda tangan:** Rilis v1.3.1 ditandatangani menggunakan sertifikat pengujian lokal (*sideload certificate*) agar dapat langsung dipasang tanpa perlu menandatangani ulang. Untuk publikasi Play Store, tanda tangani ulang dengan keystore rilis pribadi Anda.
 
 ### Privasi & Izin
 
@@ -115,7 +115,7 @@ Seluruh parser OOXML/OLE2/PDF, koreksi perspektif homografi, filter dokumen, eva
 
 ## English
 
-**VSE Files** (*View, Scan, Edit*) is a native **Kotlin + Jetpack Compose** Android document studio shipped as an **`9.17 MB`** signed R8 release APK. It features VSE's signature **Warm Paper / Obsidian** editorial identity, a **4-tab bottom navigation hub with elevated center Scan FAB**, a **searchable 30-tool All Tools catalog with category chips & layered document-badge icons**, lightweight unbundled **Play Services OCR** (**Extract Text** & **Searchable PDF**), **2-sided ID Card → A4 PDF**, **QR/Barcode Scanner**, a **30-day Recycle Bin**, **PDF → Excel & Blank PDF maker**, an immersive reader (**Light / Sepia / Eye Care / Grey / Night**, **Scroll / Swipe**, **Bookmarks**, **PDF TOC**, **Read Aloud TTS**, **Page Scrubber**), and rich **PDF** & **Word** editors.
+**VSE Files** (*View, Scan, Edit*) is a native **Kotlin + Jetpack Compose** Android document studio shipped as a **`9.19 MB`** signed R8 release APK. It features VSE's signature **Warm Paper / Obsidian** editorial identity, a **4-tab bottom navigation hub with elevated center Scan FAB**, a **searchable 30-tool All Tools catalog with category chips & layered document-badge icons**, lightweight unbundled **Play Services OCR** (**Extract Text** & **Searchable PDF**), **2-sided ID Card → A4 PDF**, **QR/Barcode Scanner**, an **atomic 30-day Recycle Bin**, **PDF → Excel & Blank PDF maker**, an immersive reader (**Light / Sepia / Eye Care / Grey / Night**, **Scroll / Swipe**, **Bookmarks**, **PDF TOC**, **Read Aloud TTS**, **Page Scrubber**), and rich **PDF** & **Word** editors.
 
 All OOXML/OLE2/PDF parsers, perspective homography math, image filters, spreadsheet formula evaluator, and converters run **100% on-device**. ML Kit's on-device scanner model is delivered once by Google Play Services (zero file uploads).
 
@@ -160,7 +160,7 @@ All OOXML/OLE2/PDF parsers, perspective homography math, image filters, spreadsh
 
 | Source | Offline Output Targets |
 | :--- | :--- |
-| `PDF` | `DOCX`, `IMG` (PNG ZIP), `TXT` |
+| `PDF` | `DOCX`, `XLSX`, `IMG` (PNG ZIP), `TXT` |
 | `DOCX`, `DOC`, `RTF` | `PDF`, `MD`, `HTML` (`DOC`/`RTF` also to `DOCX`) |
 | `XLSX`, `XLS` | `PDF`, `CSV` (`XLS` also to `XLSX`) |
 | `CSV`, `TSV` | `PDF`, `XLSX` (`TSV` also to `CSV`) |
@@ -170,20 +170,20 @@ All OOXML/OLE2/PDF parsers, perspective homography math, image filters, spreadsh
 | `JSON`, `XML`, `TXT` / Code | `PDF`, `DOCX` |
 | Images (`PNG`/`JPG`/`WEBP`/etc.) | `PDF`, `DOCX` |
 
-### Download & Install (v1.3.0)
+### Download & Install (v1.3.1)
 
-1. Open [Releases v1.3.0](https://github.com/Rysalb/VSE_Files_App/releases/tag/v1.3.0).
-2. Download **`VSE-Files-v1.3.0-release.apk`** (`9.17 MB`, Android 8.0 / API 26+).
+1. Open [Releases v1.3.1](https://github.com/Rysalb/VSE_Files_App/releases/tag/v1.3.1).
+2. Download **`VSE-Files-v1.3.1-release.apk`** (`9.19 MB`, Android 8.0 / API 26+).
 3. Verify the SHA-256 checksum (optional):
    ```text
-   11DE3347CA31DB29E807206EE238991176F5D5A200F7C31033F73ECED4822C3B
+   3E6A95BC15EAB8D7C48808138636EEF139436E7198CF2599309B2154729210A0
    ```
 4. Install directly on your Android device (allow *Install unknown apps* if prompted), or via ADB:
    ```bash
-   adb install -r VSE-Files-v1.3.0-release.apk
+   adb install -r VSE-Files-v1.3.1-release.apk
    ```
 
-> **Signing note:** The `v1.3.0` release APK is signed with a local sideload certificate for direct installation. Re-sign with your own release keystore before distributing on Google Play.
+> **Signing note:** The `v1.3.1` release APK is signed with a local sideload certificate for direct installation. Re-sign with your own release keystore before distributing on Google Play.
 
 ### Build from Source
 
@@ -209,20 +209,20 @@ export ANDROID_HOME="$HOME/Android/Sdk"
 ```
 
 **Build outputs & verified test counts:**
-- Unit tests (`35` passed, `0` skipped, `0` failed): `app/build/test-results/testDebugUnitTest/` (`DesktopParityEngineTest`: 7, `DocumentToolsTest`: 8, `DomainPropertiesTest`: 3, `OfficeParserTest`: 17)
-- Signed R8 Release APK (`9.17 MB`): `VSE-Files-v1.3.0-release.apk` (attached to GitHub Release)
+- Unit tests (`41` passed, `0` skipped, `0` failed): `app/build/test-results/testDebugUnitTest/` (`DesktopParityEngineTest`: 7, `DocumentToolsTest`: 8, `DomainPropertiesTest`: 3, `OfficeParserTest`: 17, `V130RegressionTest`: 6)
+- Signed R8 Release APK (`9.19 MB`): `VSE-Files-v1.3.1-release.apk` (attached to GitHub Release)
 
 ### Project Structure
 
 ```text
 app/src/main/java/com/vse/files/
-  domain/      Pure Kotlin rules (ScanSessionReducer, QuadGeometry, ArchiveGuard, PdfToolsMath, FileTypeClassifier, MiniXmlPull)
-  parser/      Pure Kotlin parsers & serializers (OoxmlParsers, Ole2LegacyExtractor, PdfObjectCodec, SpreadsheetEngine, DocumentSerializer, PdfTextExtractor, UniversalParsers)
+  domain/      Pure Kotlin rules (ScanSessionReducer, QuadGeometry, ArchiveGuard, PdfToolsMath, PdfPageCoordMath, TrashRetentionRules, OcrTextRules, FileTypeClassifier, MiniXmlPull)
+  parser/      Pure Kotlin parsers & serializers (OoxmlParsers, Ole2LegacyExtractor, PdfObjectCodec, SpreadsheetEngine, DocumentSerializer, PdfTextExtractor, UniversalParsers, WordMailMergeEngine)
   scanner/     CameraX homography dewarp & tonal filters (ScanImageProcessor)
-  converter/   Offline format conversion & PDF merge/split/compress (PdfAndConvertEngine)
-  data/        Local Document Vault, SAF bookmarks & settings repositories
+  converter/   Offline format conversion, OCR & PDF tools (PdfAndConvertEngine, PdfAdvancedEngine, OcrEngine)
+  data/        Local Document Vault, atomic 30-day Recycle Bin, SAF bookmarks & settings repositories
   ui/          Jetpack Compose screens, custom VSE icons & adaptive logo, Paper/Obsidian themes, EN/ID strings
-app/src/test/  JVM unit tests (33 tests across parsers, desktop-parity engines, formulas, tools, and domain invariants)
+app/src/test/  JVM unit tests (41 tests across parsers, v1.3.x regressions, desktop-parity engines, formulas, tools, and domain invariants)
 docs/          Verified UI screenshots for README
 ```
 
@@ -237,4 +237,4 @@ docs/          Verified UI screenshots for README
 - Password-protected PDFs (AES-128) can now be unlocked directly in the reader via the **Unlock PDF** prompt. Proprietary DRM files still show a locked notice.
 - Legacy binary Office formats (`.doc`, `.xls`, `.ppt` 97–2003) extract structured text, tables, and slides cleanly. Complex legacy styling falls back to readable structure and binary inspection.
 - PDF compression rasterizes pages to JPEG (best suited for scanned/photo PDFs).
-- On-device **OCR** (`play-services-mlkit-text-recognition:19.0.1`) & **QR Scanner** (`play-services-code-scanner:16.1.0`) use unbundled Google Play Services modules downloaded once on first use, keeping the APK at `9.17 MB`.
+- On-device **OCR** (`play-services-mlkit-text-recognition:19.0.1`) & **QR Scanner** (`play-services-code-scanner:16.1.0`) use unbundled Google Play Services modules downloaded once on first use, keeping the APK at `9.19 MB`.

@@ -114,8 +114,8 @@ fun AllToolsCatalogView(
         listOf(
             // SCAN
             LayeredToolCardData("scan_doc", "Pindai Dokumen", "Scan Document", "camera scan ocr paper", ToolCategoryKey.SCAN, Color(0xFFD1FAE5), Color(0xFF059669), VseIcons.DocumentScanner, onScanDocument),
-            LayeredToolCardData("batch_scan", "Scan Massal", "Batch Scan", "multi page batch camera", ToolCategoryKey.SCAN, Color(0xFFFFEDD5), Color(0xFFEA580C), ToolIcons.BatchStack, onBatchScan),
-            LayeredToolCardData("id_card", "Scan KTP / ID", "ID Card Scan", "ktp sim card front back", ToolCategoryKey.SCAN, Color(0xFFDBEAFE), Color(0xFF2563EB), ToolIcons.IdCardBadge, onIdCardScan),
+            LayeredToolCardData("batch_scan", "Pindai Massal", "Batch Scan", "multi page batch camera", ToolCategoryKey.SCAN, Color(0xFFFFEDD5), Color(0xFFEA580C), ToolIcons.BatchStack, onBatchScan),
+            LayeredToolCardData("id_card", "Pindai KTP / ID", "ID Card Scan", "ktp sim card front back", ToolCategoryKey.SCAN, Color(0xFFDBEAFE), Color(0xFF2563EB), ToolIcons.IdCardBadge, onIdCardScan),
             LayeredToolCardData("qr_scan", "Pindai QR", "QR Scanner", "qr barcode link code", ToolCategoryKey.SCAN, Color(0xFFEDE9FE), Color(0xFF7C3AED), ToolIcons.QrCodeIcon, onQrScanner),
 
             // CONVERT TO PDF
@@ -127,7 +127,7 @@ fun AllToolsCatalogView(
 
             // CONVERT FROM PDF
             LayeredToolCardData("pdf_word", "PDF ke Word", "PDF to Word", "docx editable convert", ToolCategoryKey.FROM_PDF, Color(0xFFDBEAFE), Color(0xFF2563EB), ToolIcons.PdfToWord) { onOpenToolTab(ToolTab.CONVERT, firstPdfUri) },
-            LayeredToolCardData("pdf_xls", "PDF ke Excel", "PDF to Excel", "xlsx table spreadsheet", ToolCategoryKey.FROM_PDF, Color(0xFFDCFCE7), Color(0xFF16A34A), ToolIcons.ExcelGrid) { onOpenToolTab(ToolTab.CONVERT, firstPdfUri) },
+            LayeredToolCardData("pdf_xls", "PDF ke Excel", "PDF to Excel", "xlsx table spreadsheet", ToolCategoryKey.FROM_PDF, Color(0xFFDCFCE7), Color(0xFF16A34A), ToolIcons.PdfToExcel) { onOpenToolTab(ToolTab.CONVERT, firstPdfUri) },
             LayeredToolCardData("pdf_img", "PDF ke Gambar", "PDF to Image", "png jpg zip export", ToolCategoryKey.FROM_PDF, Color(0xFFF3E8FF), Color(0xFF9333EA), ToolIcons.PdfToImage) { onOpenToolTab(ToolTab.CONVERT, firstPdfUri) },
 
             // ORGANIZE
@@ -140,7 +140,7 @@ fun AllToolsCatalogView(
             // EDIT & SIGN
             LayeredToolCardData("edit_pdf", "Edit PDF", "Edit PDF", "draw highlight text shapes", ToolCategoryKey.EDIT_SIGN, Color(0xFFFCE7F3), Color(0xFFDB2777), VseIcons.Highlighter) { onOpenFirstDocForEdit { it == DetectedFormat.PDF } },
             LayeredToolCardData("sign_pdf", "Tanda Tangan", "Sign PDF", "signature draw png", ToolCategoryKey.EDIT_SIGN, Color(0xFFDBEAFE), Color(0xFF3B82F6), ToolIcons.SignNib) { onOpenFirstDocForEdit { it == DetectedFormat.PDF } },
-            LayeredToolCardData("watermark", "Watermark", "Watermark", "stamp diagonal text", ToolCategoryKey.EDIT_SIGN, Color(0xFFCFFAFE), Color(0xFF0E7490), ToolIcons.OfficeToPdf) { onOpenFirstDocForEdit { it == DetectedFormat.PDF } },
+            LayeredToolCardData("watermark", "Watermark", "Watermark", "stamp diagonal text", ToolCategoryKey.EDIT_SIGN, Color(0xFFCFFAFE), Color(0xFF0E7490), ToolIcons.WatermarkStamp) { onOpenFirstDocForEdit { it == DetectedFormat.PDF } },
             LayeredToolCardData("page_num", "Nomor Hal", "Page Numbers", "footer numbering", ToolCategoryKey.EDIT_SIGN, Color(0xFFF3E8FF), Color(0xFF9333EA), ToolIcons.PageNumbersIcon) { onOpenFirstDocForEdit { it == DetectedFormat.PDF } },
             LayeredToolCardData("redact", "Redaksi", "Redact PDF", "hide black sensitive", ToolCategoryKey.EDIT_SIGN, Color(0xFFE2E8F0), Color(0xFF1F2937), ToolIcons.RedactBar) { onOpenFirstDocForEdit { it == DetectedFormat.PDF } },
             LayeredToolCardData("forms", "AcroForm", "Fill Forms", "checkbox radio input", ToolCategoryKey.EDIT_SIGN, Color(0xFFDBEAFE), Color(0xFF1D4ED8), ToolIcons.FormCheck) { onOpenFirstDocForEdit { it == DetectedFormat.PDF } },
@@ -148,7 +148,7 @@ fun AllToolsCatalogView(
 
             // SECURITY
             LayeredToolCardData("protect", "Kunci PDF", "Protect PDF", "password encrypt aes", ToolCategoryKey.SECURITY, Color(0xFFFEE2E2), Color(0xFFDC2626), VseIcons.Lock) { onOpenFirstDocForEdit { it == DetectedFormat.PDF } },
-            LayeredToolCardData("unlock", "Buka Kunci", "Unlock PDF", "decrypt remove password", ToolCategoryKey.SECURITY, Color(0xFFFFEDD5), Color(0xFFEA580C), VseIcons.Lock) { onOpenFirstDocForEdit { it == DetectedFormat.PDF } },
+            LayeredToolCardData("unlock", "Buka Kunci", "Unlock PDF", "decrypt remove password", ToolCategoryKey.SECURITY, Color(0xFFFFEDD5), Color(0xFFEA580C), ToolIcons.LockOpen) { onOpenFirstDocForEdit { it == DetectedFormat.PDF } },
             LayeredToolCardData(
                 "trash",
                 if (trashCount > 0) "Sampah ($trashCount)" else "Sampah",
@@ -164,7 +164,7 @@ fun AllToolsCatalogView(
             // OPTIMIZE & OCR
             LayeredToolCardData("compress", "Kompres PDF", "Compress PDF", "shrink size smaller", ToolCategoryKey.OPTIMIZE, Color(0xFFDCFCE7), Color(0xFF16A34A), ToolIcons.CompressBox) { onOpenToolTab(ToolTab.SPLIT_COMPRESS, firstPdfUri) },
             LayeredToolCardData("extract_ocr", "Ekstrak Teks", "Extract text", "ocr scan copy txt image", ToolCategoryKey.OPTIMIZE, Color(0xFFDBEAFE), Color(0xFF2563EB), ToolIcons.PdfToText, onOpenExtractTextOcr),
-            LayeredToolCardData("searchable_ocr", "PDF Cari (OCR)", "Searchable PDF", "ocr searchable layer scan", ToolCategoryKey.OPTIMIZE, Color(0xFFD1FAE5), Color(0xFF059669), ToolIcons.SearchablePdfIcon, onOpenSearchablePdfOcr)
+            LayeredToolCardData("searchable_ocr", "PDF Bisa Dicari", "Searchable PDF", "ocr searchable layer scan", ToolCategoryKey.OPTIMIZE, Color(0xFFD1FAE5), Color(0xFF059669), ToolIcons.SearchablePdfIcon, onOpenSearchablePdfOcr)
         )
     }
 
@@ -334,13 +334,13 @@ fun AllToolsCatalogView(
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        if (isId) "Pemrosesan Offline & Aman" else "Offline Processing",
+                        if (isId) "Pemrosesan Lokal & Privat" else "Local & Private Processing",
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                         color = p.ink
                     )
                     Text(
-                        if (isId) "Seluruh konversi, edit, dan OCR diproses lokal di perangkat. File Anda tidak pernah diunggah ke server."
-                        else "All conversions, edits, and OCR run locally on your device. Your files never leave your phone, ensuring complete privacy.",
+                        if (isId) "Dokumen Anda diproses langsung di perangkat tanpa diunggah ke server. Fitur AI Scan, OCR & QR mengunduh model ringkas sekali saja lewat Google Play Services."
+                        else "Your files are processed on-device and never uploaded to any server. AI Scan, OCR & QR download compact models once via Google Play Services.",
                         style = MaterialTheme.typography.bodySmall.copy(lineHeight = 17.sp),
                         color = p.mute
                     )

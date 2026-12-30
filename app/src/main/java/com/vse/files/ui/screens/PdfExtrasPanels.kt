@@ -70,6 +70,7 @@ import com.vse.files.converter.PdfShapeKind
 import com.vse.files.converter.PdfTextOverlayBox
 import com.vse.files.ui.theme.LocalVsePalette
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
@@ -227,11 +228,22 @@ fun PdfShapesAndMediaPanel(
     var dragStart by remember { mutableStateOf<Pair<Float, Float>?>(null) }
     var dragCur by remember { mutableStateOf<Pair<Float, Float>?>(null) }
 
+    val imageScope = androidx.compose.runtime.rememberCoroutineScope()
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) {
-            val bytes = runCatching { ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
-            if (bytes != null && bytes.isNotEmpty()) {
-                onInsertImage(pageIdx, bytes)
+            imageScope.launch {
+                val bytes = withContext(Dispatchers.IO) {
+                    runCatching {
+                        ctx.contentResolver.openInputStream(uri)?.use { ins ->
+                            val baos = java.io.ByteArrayOutputStream()
+                            com.vse.files.parser.UniversalFileLoader.copyStreamBounded(ins, baos, maxBytes = 16L * 1024L * 1024L)
+                            baos.toByteArray()
+                        }
+                    }.getOrNull()
+                }
+                if (bytes != null && bytes.isNotEmpty()) {
+                    onInsertImage(pageIdx, bytes)
+                }
             }
         }
     }

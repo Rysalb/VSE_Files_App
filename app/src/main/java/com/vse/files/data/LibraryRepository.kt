@@ -7,7 +7,10 @@ import com.vse.files.domain.DetectedFormat
 import com.vse.files.domain.FileFormatCategory
 import com.vse.files.domain.FileTypeClassifier
 import com.vse.files.parser.UniversalFileLoader
+import com.vse.files.domain.TrashRetentionRules
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -37,11 +40,8 @@ data class TrashEntry(
     val entry: LibraryEntry,
     val deletedAtMs: Long
 ) {
-    fun daysRemaining(nowMs: Long = System.currentTimeMillis()): Int {
-        val thirtyDaysMs = 30L * 24L * 60L * 60L * 1000L
-        val left = thirtyDaysMs - (nowMs - deletedAtMs)
-        return (left / (24L * 60L * 60L * 1000L)).toInt().coerceIn(0, 30)
-    }
+    fun daysRemaining(nowMs: Long = System.currentTimeMillis()): Int =
+        TrashRetentionRules.daysRemaining(deletedAtMs, nowMs)
 }
 
 /**
@@ -58,7 +58,8 @@ class LibraryRepository(private val context: Context) {
     private val indexFile: File = File(vaultDir, "library.json")
     private val backupIndexFile: File = File(vaultDir, "library.json.bak")
     private val trashIndexFile: File = File(vaultDir, "trash.json")
-    private val retentionMs: Long = 30L * 24L * 60L * 60L * 1000L
+    private val backupTrashIndexFile: File = File(vaultDir, "trash.json.bak")
+    private val repoMutex = Mutex()
 
     @Volatile
     var lastCorruptIndexNotice: String? = null
@@ -143,11 +144,25 @@ class LibraryRepository(private val context: Context) {
 
         val tmpFile = File(destFile.parentFile, "${destFile.name}.tmp")
         val pageCount = writeToFile(tmpFile).coerceAtLeast(1)
-        if (destFile.exists()) destFile.delete()
-        if (!tmpFile.renameTo(destFile)) {
+        val origBackup = File(destFile.parentFile, "${destFile.name}.orig")
+        if (origBackup.exists()) origBackup.delete()
+        val hadExisting = destFile.exists()
+        if (hadExisting && !destFile.renameTo(origBackup)) {
+            destFile.copyTo(origBackup, overwrite = true)
+            destFile.delete()
+        }
+        val replaced = tmpFile.renameTo(destFile) || runCatching {
             tmpFile.copyTo(destFile, overwrite = true)
             tmpFile.delete()
+            true
+        }.getOrDefault(false)
+        if (!replaced) {
+            if (hadExisting && origBackup.exists()) {
+                origBackup.renameTo(destFile)
+            }
+            error("Failed to atomically replace vault document ${destFile.name}")
         }
+        if (origBackup.exists()) origBackup.delete()
 
         val nextEntry = LibraryEntry(
             id = existing?.id ?: "edit_${System.currentTimeMillis()}",
@@ -256,6 +271,10 @@ class LibraryRepository(private val context: Context) {
     }
 
     suspend fun upsertEntry(entry: LibraryEntry): List<LibraryEntry> = withContext(Dispatchers.IO) {
+        repoMutex.withLock { upsertEntryUnlocked(entry) }
+    }
+
+    private suspend fun upsertEntryUnlocked(entry: LibraryEntry): List<LibraryEntry> {
         val current = loadEntries().toMutableList()
         val existingIdx = current.indexOfFirst { it.id == entry.id || it.uriString == entry.uriString }
         if (existingIdx >= 0) {
@@ -267,7 +286,7 @@ class LibraryRepository(private val context: Context) {
         }
         val sorted = current.sortedByDescending { it.updatedAtMs }
         saveEntriesSync(sorted)
-        sorted
+        return sorted
     }
 
     suspend fun copyExternalUriToVault(
@@ -381,157 +400,220 @@ class LibraryRepository(private val context: Context) {
     }
 
     suspend fun toggleFavorite(id: String): List<LibraryEntry> = withContext(Dispatchers.IO) {
-        val updated = loadEntries().map {
-            if (it.id == id) it.copy(isFavorite = !it.isFavorite) else it
+        repoMutex.withLock {
+            val updated = loadEntries().map {
+                if (it.id == id) it.copy(isFavorite = !it.isFavorite) else it
+            }
+            saveEntriesSync(updated)
+            updated
         }
-        saveEntriesSync(updated)
-        updated
     }
 
     suspend fun renameEntry(id: String, newTitle: String): List<LibraryEntry> = withContext(Dispatchers.IO) {
-        val clean = newTitle.trim()
-        if (clean.isEmpty()) return@withContext loadEntries()
-        val entries = loadEntries()
-        val dedupedTitle = uniqueDisplayTitle(entries, clean, excludeId = id)
-        val updated = entries.map { entry ->
-            if (entry.id != id) {
-                entry
-            } else {
-                var nextUri = entry.uriString
-                if (entry.uriString.startsWith("file://")) {
-                    val curFile = File(Uri.parse(entry.uriString).path.orEmpty())
-                    if (curFile.exists() && curFile.absolutePath.startsWith(vaultDir.absolutePath)) {
-                        val ext = curFile.extension
-                        val stem = dedupedTitle.substringBeforeLast('.').ifBlank { "file" }
-                            .replace(Regex("[^A-Za-z0-9._-]"), "_")
-                            .take(44)
-                        val diskName = if (ext.isNotBlank()) "${id}_$stem.$ext" else "${id}_$stem"
-                        val dest = File(curFile.parentFile, diskName)
-                        if (dest.absolutePath != curFile.absolutePath && !dest.exists() && curFile.renameTo(dest)) {
-                            nextUri = Uri.fromFile(dest).toString()
+        repoMutex.withLock {
+            val clean = newTitle.trim()
+            if (clean.isEmpty()) return@withLock loadEntries()
+            val entries = loadEntries()
+            val dedupedTitle = uniqueDisplayTitle(entries, clean, excludeId = id)
+            val updated = entries.map { entry ->
+                if (entry.id != id) {
+                    entry
+                } else {
+                    var nextUri = entry.uriString
+                    if (entry.uriString.startsWith("file://")) {
+                        val curFile = File(Uri.parse(entry.uriString).path.orEmpty())
+                        if (curFile.exists() && curFile.absolutePath.startsWith(vaultDir.absolutePath)) {
+                            val ext = curFile.extension
+                            val stem = dedupedTitle.substringBeforeLast('.').ifBlank { "file" }
+                                .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                                .take(44)
+                            val diskName = if (ext.isNotBlank()) "${id}_$stem.$ext" else "${id}_$stem"
+                            val dest = File(curFile.parentFile, diskName)
+                            if (dest.absolutePath != curFile.absolutePath && !dest.exists() && curFile.renameTo(dest)) {
+                                nextUri = Uri.fromFile(dest).toString()
+                            }
                         }
                     }
+                    entry.copy(title = dedupedTitle, uriString = nextUri, updatedAtMs = System.currentTimeMillis())
                 }
-                entry.copy(title = dedupedTitle, uriString = nextUri, updatedAtMs = System.currentTimeMillis())
-            }
-        }.sortedByDescending { it.updatedAtMs }
-        saveEntriesSync(updated)
-        updated
+            }.sortedByDescending { it.updatedAtMs }
+            saveEntriesSync(updated)
+            updated
+        }
     }
 
     suspend fun deleteEntry(id: String): List<LibraryEntry> = withContext(Dispatchers.IO) {
-        val current = loadEntries()
-        val target = current.firstOrNull { it.id == id }
-        if (target != null) {
-            val trashItems = loadTrash().toMutableList()
-            var movedUri = target.uriString
-            var movedThumb = target.thumbnailPath
-            if (target.uriString.startsWith("file://")) {
-                val f = File(Uri.parse(target.uriString).path.orEmpty())
-                if (f.exists() && f.absolutePath.startsWith(vaultDir.absolutePath)) {
-                    val dest = File(trashDir, "${target.id}_${f.name}")
-                    if (f.renameTo(dest)) {
-                        movedUri = Uri.fromFile(dest).toString()
+        repoMutex.withLock {
+            val current = loadEntries()
+            val target = current.firstOrNull { it.id == id }
+            if (target != null) {
+                val trashItems = loadTrashUnlocked().toMutableList()
+                var movedUri = target.uriString
+                var movedThumb = target.thumbnailPath
+                if (target.uriString.startsWith("file://")) {
+                    val f = File(Uri.parse(target.uriString).path.orEmpty())
+                    if (f.exists() && f.absolutePath.startsWith(vaultDir.absolutePath)) {
+                        val dest = File(trashDir, "${target.id}_${f.name}")
+                        if (f.renameTo(dest)) {
+                            movedUri = Uri.fromFile(dest).toString()
+                        }
                     }
                 }
-            }
-            target.thumbnailPath?.let { tp ->
-                val tf = File(tp)
-                if (tf.exists() && tf.absolutePath.startsWith(vaultDir.absolutePath)) {
-                    val tDest = File(trashDir, "thumb_${target.id}_${tf.name}")
-                    if (tf.renameTo(tDest)) movedThumb = tDest.absolutePath
+                target.thumbnailPath?.let { tp ->
+                    val tf = File(tp)
+                    if (tf.exists() && tf.absolutePath.startsWith(vaultDir.absolutePath)) {
+                        val tDest = File(trashDir, "thumb_${target.id}_${tf.name}")
+                        if (tf.renameTo(tDest)) movedThumb = tDest.absolutePath
+                    }
                 }
+                trashItems.add(0, TrashEntry(target.copy(uriString = movedUri, thumbnailPath = movedThumb), System.currentTimeMillis()))
+                saveTrashSync(trashItems)
             }
-            trashItems.add(0, TrashEntry(target.copy(uriString = movedUri, thumbnailPath = movedThumb), System.currentTimeMillis()))
-            saveTrashSync(trashItems)
+            val remaining = current.filterNot { it.id == id }
+            saveEntriesSync(remaining)
+            remaining
         }
-        val remaining = current.filterNot { it.id == id }
-        saveEntriesSync(remaining)
-        remaining
     }
 
     suspend fun loadTrash(): List<TrashEntry> = withContext(Dispatchers.IO) {
-        if (!trashIndexFile.exists()) return@withContext emptyList()
+        repoMutex.withLock { loadTrashUnlocked() }
+    }
+
+    private fun parseTrashJsonArray(rawText: String, now: Long): Pair<List<TrashEntry>, List<LibraryEntry>> {
+        val arr = JSONArray(rawText)
+        val keep = ArrayList<TrashEntry>()
+        val expired = ArrayList<LibraryEntry>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.getJSONObject(i)
+            val deletedAt = obj.optLong("deletedAtMs", now)
+            val format = runCatching {
+                DetectedFormat.valueOf(obj.optString("format", DetectedFormat.BINARY_UNKNOWN.name))
+            }.getOrDefault(DetectedFormat.BINARY_UNKNOWN)
+            val entry = LibraryEntry(
+                id = obj.getString("id"),
+                title = obj.getString("title"),
+                uriString = obj.getString("uriString"),
+                format = format,
+                sizeBytes = obj.optLong("sizeBytes", 0L),
+                pageCount = obj.optInt("pageCount", 1),
+                isScanned = obj.optBoolean("isScanned", false),
+                isFavorite = obj.optBoolean("isFavorite", false),
+                hasParseError = obj.optBoolean("hasParseError", false),
+                thumbnailPath = obj.optString("thumbnailPath", "").ifBlank { null },
+                updatedAtMs = obj.optLong("updatedAtMs", deletedAt)
+            )
+            if (!TrashRetentionRules.isExpired(deletedAt, now)) {
+                keep.add(TrashEntry(entry, deletedAt))
+            } else {
+                expired.add(entry)
+            }
+        }
+        return keep.sortedByDescending { it.deletedAtMs } to expired
+    }
+
+    private fun loadTrashUnlocked(): List<TrashEntry> {
+        if (!trashIndexFile.exists()) return emptyList()
         val now = System.currentTimeMillis()
-        val parsed = runCatching {
-            val arr = JSONArray(trashIndexFile.readText())
-            buildList {
-                for (i in 0 until arr.length()) {
-                    val obj = arr.getJSONObject(i)
-                    val deletedAt = obj.optLong("deletedAtMs", now)
-                    val format = runCatching {
-                        DetectedFormat.valueOf(obj.optString("format", DetectedFormat.BINARY_UNKNOWN.name))
-                    }.getOrDefault(DetectedFormat.BINARY_UNKNOWN)
-                    val entry = LibraryEntry(
-                        id = obj.getString("id"),
-                        title = obj.getString("title"),
-                        uriString = obj.getString("uriString"),
-                        format = format,
-                        sizeBytes = obj.optLong("sizeBytes", 0L),
-                        pageCount = obj.optInt("pageCount", 1),
-                        isScanned = obj.optBoolean("isScanned", false),
-                        isFavorite = obj.optBoolean("isFavorite", false),
-                        hasParseError = obj.optBoolean("hasParseError", false),
-                        thumbnailPath = obj.optString("thumbnailPath", "").ifBlank { null },
-                        updatedAtMs = obj.optLong("updatedAtMs", deletedAt)
-                    )
-                    if (now - deletedAt <= retentionMs) {
-                        add(TrashEntry(entry, deletedAt))
-                    } else {
-                        deleteBackingFiles(entry)
-                    }
+        val parsed = runCatching { parseTrashJsonArray(trashIndexFile.readText(), now) }
+        return parsed.fold(
+            onSuccess = { (keep, expired) ->
+                if (expired.isNotEmpty()) {
+                    expired.forEach { deleteBackingFiles(it) }
+                    saveTrashSync(keep)
                 }
-            }.sortedByDescending { it.deletedAtMs }
-        }.getOrDefault(emptyList())
-        saveTrashSync(parsed)
-        parsed
+                keep
+            },
+            onFailure = {
+                // Never overwrite corrupt trash.json with [] — back it up and try .bak recovery
+                runCatching {
+                    val corruptCopy = File(vaultDir, "trash.corrupt.${System.currentTimeMillis()}.json")
+                    trashIndexFile.copyTo(corruptCopy, overwrite = true)
+                }
+                val restored = if (backupTrashIndexFile.exists()) {
+                    runCatching { parseTrashJsonArray(backupTrashIndexFile.readText(), now) }.getOrNull()
+                } else {
+                    null
+                }
+                if (restored != null) {
+                    val (keep, expired) = restored
+                    expired.forEach { deleteBackingFiles(it) }
+                    saveTrashSync(keep)
+                    lastCorruptIndexNotice = "Recycle Bin index recovered from backup"
+                    keep
+                } else {
+                    lastCorruptIndexNotice = "Recycle Bin index was corrupted and backed up"
+                    emptyList()
+                }
+            }
+        )
     }
 
     suspend fun restoreFromTrash(id: String): Pair<List<LibraryEntry>, List<TrashEntry>> = withContext(Dispatchers.IO) {
-        val trash = loadTrash().toMutableList()
-        val idx = trash.indexOfFirst { it.entry.id == id }
-        if (idx >= 0) {
-            val item = trash.removeAt(idx).entry
-            var restoredUri = item.uriString
-            var restoredThumb = item.thumbnailPath
-            if (item.uriString.startsWith("file://")) {
-                val f = File(Uri.parse(item.uriString).path.orEmpty())
-                if (f.exists() && f.absolutePath.startsWith(trashDir.absolutePath)) {
-                    val targetDir = if (item.format == DetectedFormat.PDF) scansDir else importsDir
-                    val origName = f.name.removePrefix("${item.id}_")
-                    val dest = File(targetDir, origName)
-                    if (f.renameTo(dest)) restoredUri = Uri.fromFile(dest).toString()
+        repoMutex.withLock {
+            val trash = loadTrashUnlocked().toMutableList()
+            val idx = trash.indexOfFirst { it.entry.id == id }
+            if (idx >= 0) {
+                val item = trash.removeAt(idx).entry
+                var restoredUri = item.uriString
+                var restoredThumb = item.thumbnailPath
+                if (item.uriString.startsWith("file://")) {
+                    val f = File(Uri.parse(item.uriString).path.orEmpty())
+                    if (f.exists() && f.absolutePath.startsWith(trashDir.absolutePath)) {
+                        val targetDir = if (item.format == DetectedFormat.PDF) scansDir else importsDir
+                        val existingNames = targetDir.list()?.map { it.lowercase() }?.toSet().orEmpty()
+                        val uniqueName = TrashRetentionRules.resolveRestoreFileName(item.id, f.name, existingNames)
+                        val dest = File(targetDir, uniqueName)
+                        if (f.renameTo(dest)) {
+                            restoredUri = Uri.fromFile(dest).toString()
+                        } else {
+                            f.copyTo(dest, overwrite = false)
+                            f.delete()
+                            restoredUri = Uri.fromFile(dest).toString()
+                        }
+                    }
                 }
-            }
-            item.thumbnailPath?.let { tp ->
-                val tf = File(tp)
-                if (tf.exists() && tf.absolutePath.startsWith(trashDir.absolutePath)) {
-                    val dest = File(thumbsDir, tf.name.removePrefix("thumb_${item.id}_"))
-                    if (tf.renameTo(dest)) restoredThumb = dest.absolutePath
+                item.thumbnailPath?.let { tp ->
+                    val tf = File(tp)
+                    if (tf.exists() && tf.absolutePath.startsWith(trashDir.absolutePath)) {
+                        val existingThumbs = thumbsDir.list()?.map { it.lowercase() }?.toSet().orEmpty()
+                        val uniqueThumb = TrashRetentionRules.resolveRestoreFileName("thumb_${item.id}", tf.name, existingThumbs)
+                        val dest = File(thumbsDir, uniqueThumb)
+                        if (tf.renameTo(dest)) {
+                            restoredThumb = dest.absolutePath
+                        } else {
+                            tf.copyTo(dest, overwrite = false)
+                            tf.delete()
+                            restoredThumb = dest.absolutePath
+                        }
+                    }
                 }
+                val restored = item.copy(uriString = restoredUri, thumbnailPath = restoredThumb, updatedAtMs = System.currentTimeMillis())
+                val lib = upsertEntryUnlocked(restored)
+                saveTrashSync(trash)
+                return@withLock lib to trash
             }
-            val restored = item.copy(uriString = restoredUri, thumbnailPath = restoredThumb, updatedAtMs = System.currentTimeMillis())
-            val lib = upsertEntry(restored)
-            saveTrashSync(trash)
-            return@withContext lib to trash
+            loadEntries() to trash
         }
-        loadEntries() to trash
     }
 
     suspend fun permanentlyDeleteTrash(id: String): List<TrashEntry> = withContext(Dispatchers.IO) {
-        val trash = loadTrash()
-        val target = trash.firstOrNull { it.entry.id == id }
-        if (target != null) deleteBackingFiles(target.entry)
-        val remaining = trash.filterNot { it.entry.id == id }
-        saveTrashSync(remaining)
-        remaining
+        repoMutex.withLock {
+            val trash = loadTrashUnlocked()
+            val target = trash.firstOrNull { it.entry.id == id }
+            if (target != null) deleteBackingFiles(target.entry)
+            val remaining = trash.filterNot { it.entry.id == id }
+            saveTrashSync(remaining)
+            remaining
+        }
     }
 
     suspend fun emptyTrash(): List<TrashEntry> = withContext(Dispatchers.IO) {
-        val trash = loadTrash()
-        trash.forEach { deleteBackingFiles(it.entry) }
-        saveTrashSync(emptyList())
-        emptyList()
+        repoMutex.withLock {
+            val trash = loadTrashUnlocked()
+            trash.forEach { deleteBackingFiles(it.entry) }
+            saveTrashSync(emptyList())
+            emptyList()
+        }
     }
 
     private fun deleteBackingFiles(entry: LibraryEntry) {
@@ -563,7 +645,16 @@ class LibraryRepository(private val context: Context) {
                 }
             )
         }
-        trashIndexFile.writeText(arr.toString(2))
+        val tmp = File(vaultDir, "trash.json.tmp")
+        tmp.writeText(arr.toString(2))
+        if (trashIndexFile.exists()) {
+            runCatching { trashIndexFile.copyTo(backupTrashIndexFile, overwrite = true) }
+        }
+        runCatching {
+            Files.move(tmp.toPath(), trashIndexFile.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        }.onFailure {
+            Files.move(tmp.toPath(), trashIndexFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
     }
 
     private fun saveEntriesSync(entries: List<LibraryEntry>) {

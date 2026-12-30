@@ -4,10 +4,12 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix as AndroidMatrix
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.pdf.PdfRenderer
+import android.media.ExifInterface
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import com.google.mlkit.vision.common.InputImage
@@ -20,14 +22,15 @@ import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory
 import com.tom_roush.pdfbox.pdmodel.graphics.state.RenderingMode
+import com.vse.files.domain.OcrTextRules
 import com.vse.files.parser.PdfBoxTextEngine
 import com.vse.files.parser.UniversalFileLoader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.text.Normalizer
 import kotlin.coroutines.resume
 import kotlin.math.max
 import kotlin.math.min
@@ -49,7 +52,8 @@ data class OcrPageResult(
 data class SearchablePdfStats(
     val pageCount: Int,
     val ocrPagesCount: Int,
-    val charCount: Int
+    val charCount: Int,
+    val passthroughPagesCount: Int = 0
 )
 
 /**
@@ -59,43 +63,18 @@ data class SearchablePdfStats(
  */
 object OcrEngine {
 
-    private const val MAX_OCR_PAGES = 40
+    private const val MAX_OCR_PAGES = OcrTextRules.MAX_OCR_PAGES
 
     /**
      * Pure-JVM helper: converts any Unicode text into WinAnsi/ASCII-safe text so PDFBox
      * Type-1 Helvetica invisible text layers never throw encoding exceptions.
      */
-    fun sanitizeForPdfTextLayer(raw: String): String {
-        val replaced = raw
-            .replace('\u00A0', ' ')
-            .replace("\uFB01", "fi")
-            .replace("\uFB02", "fl")
-            .replace("\uFB00", "ff")
-            .replace("\uFB03", "ffi")
-            .replace("\uFB04", "ffl")
-            .replace('\u2013', '-')
-            .replace('\u2014', '-')
-            .replace('\u2018', '\'')
-            .replace('\u2019', '\'')
-            .replace('\u201C', '"')
-            .replace('\u201D', '"')
-            .replace('\u2022', '*')
-            .replace('\u2026', '.')
-        val normalized = Normalizer.normalize(replaced, Normalizer.Form.NFD)
-        val sb = StringBuilder(normalized.length)
-        for (ch in normalized) {
-            val code = ch.code
-            if (code in 32..126) sb.append(ch)
-            else if (ch == '\t') sb.append(' ')
-        }
-        return sb.toString().replace(Regex("\\s{2,}"), " ").trim()
-    }
+    fun sanitizeForPdfTextLayer(raw: String): String = OcrTextRules.sanitizeForPdfTextLayer(raw)
 
     /**
      * Pure-JVM helper: estimates font size in points for an invisible OCR line bounding box.
      */
-    fun estimateFontSizePt(boxHeightPt: Float): Float =
-        (boxHeightPt * 0.82f).coerceIn(5f, 48f)
+    fun estimateFontSizePt(boxHeightPt: Float): Float = OcrTextRules.estimateFontSizePt(boxHeightPt)
 
     suspend fun recognizeBitmap(bitmap: Bitmap): Result<OcrPageResult> = withContext(Dispatchers.Default) {
         val client = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
@@ -148,16 +127,19 @@ object OcrEngine {
         uriString: String,
         localFile: File,
         isPdf: Boolean,
+        isId: Boolean = false,
         onProgress: (Int, Int) -> Unit = { _, _ -> }
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             if (!isPdf) {
                 onProgress(1, 1)
                 val bmp = decodeScaledBitmap(context, uriString, localFile, maxEdgePx = 1800)
-                    ?: error("Unable to decode image for OCR")
+                    ?: error(if (isId) "Gagal membaca gambar untuk OCR" else "Unable to decode image for OCR")
                 try {
                     val res = recognizeBitmap(bmp).getOrThrow()
-                    res.plainText.ifBlank { "(No readable text detected)" }
+                    res.plainText.ifBlank {
+                        if (isId) "(Tidak ada teks terbaca)" else "(No readable text detected)"
+                    }
                 } finally {
                     bmp.recycle()
                 }
@@ -166,9 +148,9 @@ object OcrEngine {
                 val sb = StringBuilder()
                 ParcelFileDescriptor.open(localFile, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
                     PdfRenderer(pfd).use { renderer ->
-                        val total = min(renderer.pageCount, MAX_OCR_PAGES)
-                        for (i in 0 until total) {
-                            onProgress(i + 1, total)
+                        val plan = OcrTextRules.computeOcrPlan(renderer.pageCount)
+                        for (i in 0 until plan.ocrPages) {
+                            onProgress(i + 1, plan.ocrPages)
                             val existing = embedded.getOrNull(i).orEmpty().trim()
                             val pageText = if (existing.count { !it.isWhitespace() } >= 24) {
                                 existing
@@ -180,10 +162,18 @@ object OcrEngine {
                                     bmp.recycle()
                                 }
                             }
-                            if (total > 1) {
-                                sb.append("--- Page ").append(i + 1).append(" ---\n")
+                            if (plan.totalPages > 1) {
+                                sb.append("--- ").append(if (isId) "Halaman" else "Page").append(' ').append(i + 1).append(" ---\n")
                             }
-                            sb.append(pageText.ifBlank { "(blank page)" }).append("\n\n")
+                            sb.append(pageText.ifBlank { if (isId) "(halaman kosong)" else "(blank page)" }).append("\n\n")
+                        }
+                        if (plan.passthroughPages > 0) {
+                            val start = plan.ocrPages + 1
+                            val end = plan.totalPages
+                            sb.append(
+                                if (isId) "--- Halaman $start–$end dilewati (batas OCR $MAX_OCR_PAGES halaman) ---"
+                                else "--- Pages $start–$end omitted (${MAX_OCR_PAGES}-page OCR cap) ---"
+                            )
                         }
                     }
                 }
@@ -214,9 +204,9 @@ object OcrEngine {
                 PdfRenderer(pfd).use { renderer ->
                     PDDocument.load(inputPdf).use { srcDoc ->
                         PDDocument().use { dstDoc ->
-                            val total = min(srcDoc.numberOfPages, MAX_OCR_PAGES)
-                            for (i in 0 until total) {
-                                onProgress(i + 1, total)
+                            val plan = OcrTextRules.computeOcrPlan(srcDoc.numberOfPages)
+                            for (i in 0 until plan.ocrPages) {
+                                onProgress(i + 1, plan.ocrPages)
                                 val srcText = embeddedText.getOrNull(i).orEmpty()
                                 val hasRealText = srcText.count { !it.isWhitespace() } >= 40
                                 if (hasRealText) {
@@ -248,8 +238,17 @@ object OcrEngine {
                                     }
                                 }
                             }
+                            // Preserve pages past MAX_OCR_PAGES verbatim so zero pages are ever dropped silently
+                            for (i in plan.ocrPages until plan.totalPages) {
+                                dstDoc.importPage(srcDoc.getPage(i))
+                            }
                             dstDoc.save(outputPdf)
-                            SearchablePdfStats(total, ocrPages, totalChars)
+                            SearchablePdfStats(
+                                pageCount = plan.totalPages,
+                                ocrPagesCount = ocrPages,
+                                charCount = totalChars,
+                                passthroughPagesCount = plan.passthroughPages
+                            )
                         }
                     }
                 }
@@ -310,66 +309,70 @@ object OcrEngine {
             val a4W = 1240
             val a4H = 1754
             val sheet = Bitmap.createBitmap(a4W, a4H, Bitmap.Config.ARGB_8888)
-            val c = Canvas(sheet)
-            c.drawColor(Color.WHITE)
+            try {
+                val c = Canvas(sheet)
+                c.drawColor(Color.WHITE)
 
-            val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.rgb(100, 105, 115)
-                textSize = 26f
-                textAlign = Paint.Align.CENTER
-            }
-            val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.rgb(210, 206, 198)
-                style = Paint.Style.STROKE
-                strokeWidth = 3f
-            }
+                val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.rgb(100, 105, 115)
+                    textSize = 26f
+                    textAlign = Paint.Align.CENTER
+                }
+                val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.rgb(210, 206, 198)
+                    style = Paint.Style.STROKE
+                    strokeWidth = 3f
+                }
 
-            fun drawCardSlot(uriStr: String, centerY: Float, caption: String) {
-                val bmp = decodeScaledBitmap(context, uriStr, null, maxEdgePx = 1400) ?: return
-                try {
-                    val slotW = a4W * 0.78f
-                    val slotH = 560f
-                    val scale = min(slotW / bmp.width.coerceAtLeast(1), slotH / bmp.height.coerceAtLeast(1))
-                    val drawW = bmp.width * scale
-                    val drawH = bmp.height * scale
-                    val left = (a4W - drawW) * 0.5f
-                    val top = centerY - drawH * 0.5f
-                    val dstRect = RectF(left, top, left + drawW, top + drawH)
-                    c.drawBitmap(bmp, null, dstRect, null)
-                    c.drawRoundRect(dstRect, 12f, 12f, borderPaint)
-                    c.drawText(caption, a4W * 0.5f, dstRect.bottom + 38f, labelPaint)
-                } finally {
-                    bmp.recycle()
+                fun drawCardSlot(uriStr: String, centerY: Float, caption: String) {
+                    val bmp = decodeScaledBitmap(context, uriStr, null, maxEdgePx = 1400)
+                        ?: error("Unable to decode $caption image")
+                    try {
+                        val slotW = a4W * 0.78f
+                        val slotH = 560f
+                        val scale = min(slotW / bmp.width.coerceAtLeast(1), slotH / bmp.height.coerceAtLeast(1))
+                        val drawW = bmp.width * scale
+                        val drawH = bmp.height * scale
+                        val left = (a4W - drawW) * 0.5f
+                        val top = centerY - drawH * 0.5f
+                        val dstRect = RectF(left, top, left + drawW, top + drawH)
+                        c.drawBitmap(bmp, null, dstRect, null)
+                        c.drawRoundRect(dstRect, 12f, 12f, borderPaint)
+                        c.drawText(caption, a4W * 0.5f, dstRect.bottom + 38f, labelPaint)
+                    } finally {
+                        bmp.recycle()
+                    }
                 }
-            }
 
-            if (backUri.isNullOrBlank()) {
-                drawCardSlot(frontUri, a4H * 0.5f, frontLabel)
-            } else {
-                drawCardSlot(frontUri, a4H * 0.30f, frontLabel)
-                // Dashed center fold guide
-                val guidePaint = Paint().apply {
-                    color = Color.rgb(220, 220, 220)
-                    strokeWidth = 2f
+                if (backUri.isNullOrBlank()) {
+                    drawCardSlot(frontUri, a4H * 0.5f, frontLabel)
+                } else {
+                    drawCardSlot(frontUri, a4H * 0.30f, frontLabel)
+                    // Dashed center fold guide
+                    val guidePaint = Paint().apply {
+                        color = Color.rgb(220, 220, 220)
+                        strokeWidth = 2f
+                    }
+                    var gx = 100f
+                    while (gx < a4W - 100f) {
+                        c.drawLine(gx, a4H * 0.5f, (gx + 24f).coerceAtMost(a4W - 100f), a4H * 0.5f, guidePaint)
+                        gx += 40f
+                    }
+                    drawCardSlot(backUri, a4H * 0.70f, backLabel)
                 }
-                var gx = 100f
-                while (gx < a4W - 100f) {
-                    c.drawLine(gx, a4H * 0.5f, (gx + 24f).coerceAtMost(a4W - 100f), a4H * 0.5f, guidePaint)
-                    gx += 40f
-                }
-                drawCardSlot(backUri, a4H * 0.70f, backLabel)
-            }
 
-            PDDocument().use { dstDoc ->
-                val page = PDPage(PDRectangle.A4)
-                dstDoc.addPage(page)
-                val pdImg = JPEGFactory.createFromImage(dstDoc, sheet, 0.90f)
-                PDPageContentStream(dstDoc, page).use { cs ->
-                    cs.drawImage(pdImg, 0f, 0f, PDRectangle.A4.width, PDRectangle.A4.height)
+                PDDocument().use { dstDoc ->
+                    val page = PDPage(PDRectangle.A4)
+                    dstDoc.addPage(page)
+                    val pdImg = JPEGFactory.createFromImage(dstDoc, sheet, 0.90f)
+                    PDPageContentStream(dstDoc, page).use { cs ->
+                        cs.drawImage(pdImg, 0f, 0f, PDRectangle.A4.width, PDRectangle.A4.height)
+                    }
+                    dstDoc.save(outputPdf)
                 }
-                dstDoc.save(outputPdf)
+            } finally {
+                sheet.recycle()
             }
-            sheet.recycle()
             1
         }
     }
@@ -423,16 +426,46 @@ object OcrEngine {
         localFile: File?,
         maxEdgePx: Int
     ): Bitmap? {
+        fun applyExifRotation(bmp: Bitmap, orientation: Int): Bitmap {
+            val deg = when (orientation) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                else -> 0f
+            }
+            if (deg == 0f) return bmp
+            val m = AndroidMatrix().apply { postRotate(deg) }
+            val rotated = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+            if (rotated !== bmp) bmp.recycle()
+            return rotated
+        }
+
         if (localFile != null && localFile.exists()) {
-            return UniversalFileLoader.decodeSampledBitmap(filePath = localFile.absolutePath, maxEdgePx = maxEdgePx)
+            val bmp = UniversalFileLoader.decodeSampledBitmap(filePath = localFile.absolutePath, maxEdgePx = maxEdgePx)
+                ?: return null
+            val orient = runCatching { ExifInterface(localFile.absolutePath).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL) }
+                .getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+            return applyExifRotation(bmp, orient)
         }
         val uri = Uri.parse(uriString)
         if (uri.scheme == "file" && !uri.path.isNullOrBlank()) {
-            return UniversalFileLoader.decodeSampledBitmap(filePath = uri.path, maxEdgePx = maxEdgePx)
+            val path = uri.path!!
+            val bmp = UniversalFileLoader.decodeSampledBitmap(filePath = path, maxEdgePx = maxEdgePx)
+                ?: return null
+            val orient = runCatching { ExifInterface(path).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL) }
+                .getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+            return applyExifRotation(bmp, orient)
         }
         val bytes = runCatching {
-            context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            context.contentResolver.openInputStream(uri)?.use { ins ->
+                val baos = ByteArrayOutputStream()
+                UniversalFileLoader.copyStreamBounded(ins, baos, maxBytes = 24L * 1024L * 1024L)
+                baos.toByteArray()
+            }
         }.getOrNull() ?: return null
-        return UniversalFileLoader.decodeSampledBitmap(bytes = bytes, maxEdgePx = maxEdgePx)
+        val bmp = UniversalFileLoader.decodeSampledBitmap(bytes = bytes, maxEdgePx = maxEdgePx) ?: return null
+        val orient = runCatching { ExifInterface(ByteArrayInputStream(bytes)).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL) }
+            .getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+        return applyExifRotation(bmp, orient)
     }
 }

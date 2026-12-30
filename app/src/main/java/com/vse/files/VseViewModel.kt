@@ -222,7 +222,7 @@ class VseViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         settingsRepo.saveFolderTreeUri(treeUri.toString())
-        val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
+        val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull() ?: return
         val rootName = rootDocId.substringAfterLast(':').ifBlank { "Folder" }
         _uiState.update {
             it.copy(
@@ -543,18 +543,26 @@ class VseViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         viewModelScope.launch {
             runCatching {
-                val dataFile = libraryRepo.resolveLocalFileOrCopy(dataUriString, dataFileName)
-                    ?: error("Cannot read data source file")
-                val dataSet = com.vse.files.parser.WordMailMergeEngine.parseDataSet(dataFileName, dataFile.readBytes()).getOrThrow()
-                val base = sourceFileName.substringBeforeLast('.')
+                val (dataSet, outBytes, base) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val dataFile = libraryRepo.resolveLocalFileOrCopy(dataUriString, dataFileName)
+                        ?: error("Cannot read data source file")
+                    val bytes = dataFile.inputStream().use { ins ->
+                        val baos = java.io.ByteArrayOutputStream()
+                        UniversalFileLoader.copyStreamBounded(ins, baos, maxBytes = 16L * 1024L * 1024L)
+                        baos.toByteArray()
+                    }
+                    val ds = com.vse.files.parser.WordMailMergeEngine.parseDataSet(dataFileName, bytes).getOrThrow()
+                    val b = sourceFileName.substringBeforeLast('.')
+                    val merged = if (asBatchZip) {
+                        com.vse.files.parser.WordMailMergeEngine.mergeToBatchDocxZip(b, blocks, extraMeta, ds)
+                    } else {
+                        com.vse.files.parser.WordMailMergeEngine.mergeToSingleDocx(blocks, extraMeta, ds)
+                    }
+                    Triple(ds, merged, b)
+                }
                 val outName = if (asBatchZip) "${base}_mailmerge.zip" else "${base}_merged.docx"
                 val targetFmt = if (asBatchZip) DetectedFormat.ZIP_ARCHIVE else DetectedFormat.DOCX
                 val targetExt = if (asBatchZip) "zip" else "docx"
-                val outBytes = if (asBatchZip) {
-                    com.vse.files.parser.WordMailMergeEngine.mergeToBatchDocxZip(base, blocks, extraMeta, dataSet)
-                } else {
-                    com.vse.files.parser.WordMailMergeEngine.mergeToSingleDocx(blocks, extraMeta, dataSet)
-                }
                 val (entry, _) = libraryRepo.saveEditedBytesAndUpsert(
                     sourceUriString = "mailmerge://$outName",
                     originalFileName = outName,
@@ -1354,7 +1362,8 @@ class VseViewModel(application: Application) : AndroidViewModel(application) {
                 context = app,
                 uriString = uriString,
                 localFile = local,
-                isPdf = isPdf
+                isPdf = isPdf,
+                isId = isId
             ) { cur, total ->
                 val label = if (isId) "OCR halaman $cur / $total…" else "OCR page $cur / $total…"
                 _uiState.update { it.copy(ocrProgressLabel = label) }
@@ -1424,10 +1433,13 @@ class VseViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 val lib = libraryRepo.loadEntries()
                 val loaded = UniversalFileLoader.loadUri(app, entry.uriString, entry.title)
+                val passthrough = stats?.passthroughPagesCount ?: 0
                 val info = if (isId) {
-                    "Searchable PDF siap (${stats?.ocrPagesCount ?: 1} hal di-OCR, ${stats?.charCount ?: 0} karakter)"
+                    if (passthrough > 0) "Searchable PDF siap (${stats?.ocrPagesCount ?: 1} hal di-OCR, $passthrough hal tetap asli, ${stats?.charCount ?: 0} karakter)"
+                    else "Searchable PDF siap (${stats?.ocrPagesCount ?: 1} hal di-OCR, ${stats?.charCount ?: 0} karakter)"
                 } else {
-                    "Searchable PDF ready (${stats?.ocrPagesCount ?: 1} OCR pages, ${stats?.charCount ?: 0} chars)"
+                    if (passthrough > 0) "Searchable PDF ready (${stats?.ocrPagesCount ?: 1} OCR pages, $passthrough kept as-is, ${stats?.charCount ?: 0} chars)"
+                    else "Searchable PDF ready (${stats?.ocrPagesCount ?: 1} OCR pages, ${stats?.charCount ?: 0} chars)"
                 }
                 _uiState.update {
                     it.copy(

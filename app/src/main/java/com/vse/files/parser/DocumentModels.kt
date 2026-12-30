@@ -1,0 +1,243 @@
+package com.vse.files.parser
+
+import com.vse.files.domain.DetectedFormat
+
+data class DocumentMeta(
+    val fileName: String,
+    val format: DetectedFormat,
+    val sizeBytes: Long,
+    val mimeType: String? = null,
+    val sourceUri: String = ""
+)
+
+data class TextRun(
+    val text: String,
+    val bold: Boolean = false,
+    val italic: Boolean = false,
+    val underline: Boolean = false,
+    val fontSizeSp: Float? = null,
+    val colorHex: String? = null
+)
+
+sealed interface WordBlock {
+    data class Heading(val level: Int, val runs: List<TextRun>) : WordBlock
+    data class Paragraph(
+        val runs: List<TextRun>,
+        val isBullet: Boolean = false,
+        val listIndex: Int? = null,
+        val indentLevel: Int = 0
+    ) : WordBlock
+
+    data class Table(val rows: List<List<String>>) : WordBlock
+    data class EmbeddedImage(val name: String, val bytes: ByteArray) : WordBlock {
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is EmbeddedImage) return false
+            return name == other.name && bytes.contentEquals(other.bytes)
+        }
+
+        override fun hashCode(): Int = 31 * name.hashCode() + bytes.contentHashCode()
+    }
+}
+
+data class SheetCell(
+    val row: Int,
+    val col: Int,
+    val displayValue: String,
+    val formula: String? = null,
+    val isHeader: Boolean = false,
+    val isNumeric: Boolean = false
+)
+
+data class SheetData(
+    val name: String,
+    val maxRow: Int,
+    val maxCol: Int,
+    val rows: List<List<SheetCell>>,
+    val columnWidths: List<Float> = emptyList(),
+    val truncated: Boolean = false
+)
+
+sealed interface SlideElement {
+    val normX: Float
+    val normY: Float
+    val normW: Float
+    val normH: Float
+
+    data class TextShape(
+        override val normX: Float,
+        override val normY: Float,
+        override val normW: Float,
+        override val normH: Float,
+        val fillColorHex: String?,
+        val paragraphs: List<SlideParagraph>,
+        val isTitle: Boolean = false,
+        val borderColorHex: String? = null,
+        val borderWidthPt: Float = 0f,
+        val verticalAnchor: String = "t", // "t", "ctr", "b"
+        val rotationDeg: Float = 0f
+    ) : SlideElement
+
+    data class Picture(
+        override val normX: Float,
+        override val normY: Float,
+        override val normW: Float,
+        override val normH: Float,
+        val name: String,
+        val bytes: ByteArray,
+        val rotationDeg: Float = 0f
+    ) : SlideElement {
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is Picture) return false
+            return normX == other.normX && normY == other.normY &&
+                normW == other.normW && normH == other.normH &&
+                name == other.name && rotationDeg == other.rotationDeg &&
+                bytes.contentEquals(other.bytes)
+        }
+
+        override fun hashCode(): Int {
+            var res = normX.hashCode()
+            res = 31 * res + normY.hashCode()
+            res = 31 * res + name.hashCode()
+            res = 31 * res + rotationDeg.hashCode()
+            return 31 * res + bytes.contentHashCode()
+        }
+    }
+
+    data class Table(
+        override val normX: Float,
+        override val normY: Float,
+        override val normW: Float,
+        override val normH: Float,
+        val rows: List<List<String>>,
+        val fontSizePt: Float = 11f,
+        val headerFillHex: String? = null
+    ) : SlideElement
+}
+
+data class SlideParagraph(
+    val runs: List<TextRun>,
+    val isBullet: Boolean = false,
+    val listIndex: Int? = null,
+    val level: Int = 0,
+    val alignCenter: Boolean = false,
+    val align: String = "l", // "l", "ctr", "r", "just"
+    val lineSpacingMult: Float = 1.15f
+)
+
+data class PresentationSlide(
+    val index: Int,
+    val backgroundHex: String?,
+    val elements: List<SlideElement>,
+    val notes: String = "",
+    val backgroundImageBytes: ByteArray? = null
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is PresentationSlide) return false
+        return index == other.index &&
+            backgroundHex == other.backgroundHex &&
+            elements == other.elements &&
+            notes == other.notes &&
+            ((backgroundImageBytes == null && other.backgroundImageBytes == null) ||
+                (backgroundImageBytes != null && other.backgroundImageBytes != null && backgroundImageBytes.contentEquals(other.backgroundImageBytes)))
+    }
+
+    override fun hashCode(): Int {
+        var r = index
+        r = 31 * r + (backgroundHex?.hashCode() ?: 0)
+        r = 31 * r + elements.hashCode()
+        r = 31 * r + notes.hashCode()
+        return 31 * r + (backgroundImageBytes?.contentHashCode() ?: 0)
+    }
+}
+
+data class ArchiveEntryInfo(
+    val path: String,
+    val isDirectory: Boolean,
+    val uncompressedSize: Long,
+    val compressedSize: Long
+)
+
+data class HexRow(
+    val offset: Int,
+    val hexBytes: String,
+    val asciiText: String
+)
+
+sealed interface ParsedDocument {
+    val meta: DocumentMeta
+
+    data class PdfDoc(
+        override val meta: DocumentMeta,
+        val localFilePath: String,
+        val pageCount: Int
+    ) : ParsedDocument
+
+    data class WordDoc(
+        override val meta: DocumentMeta,
+        val blocks: List<WordBlock>,
+        val notice: String? = null
+    ) : ParsedDocument
+
+    data class SpreadsheetDoc(
+        override val meta: DocumentMeta,
+        val sheets: List<SheetData>,
+        val notice: String? = null
+    ) : ParsedDocument
+
+    data class PresentationDoc(
+        override val meta: DocumentMeta,
+        val aspectRatio: Float,
+        val slides: List<PresentationSlide>,
+        val notice: String? = null,
+        val slideWidthPt: Float = 960f,
+        val slideHeightPt: Float = 540f
+    ) : ParsedDocument
+
+    data class ImageDoc(
+        override val meta: DocumentMeta,
+        val localFilePath: String,
+        val width: Int,
+        val height: Int,
+        val exifSummary: List<Pair<String, String>>
+    ) : ParsedDocument
+
+    data class TextCodeDoc(
+        override val meta: DocumentMeta,
+        val text: String,
+        val isMarkdown: Boolean = false,
+        val isHtml: Boolean = false,
+        val languageLabel: String = "TEXT",
+        val lineCount: Int,
+        val truncated: Boolean = false
+    ) : ParsedDocument
+
+    data class ArchiveDoc(
+        override val meta: DocumentMeta,
+        val entries: List<ArchiveEntryInfo>,
+        val totalUncompressedBytes: Long,
+        val truncated: Boolean = false,
+        val warning: String? = null
+    ) : ParsedDocument
+
+    data class BinaryFallbackDoc(
+        override val meta: DocumentMeta,
+        val magicDescription: String,
+        val readableStrings: List<String>,
+        val hexRows: List<HexRow>,
+        val totalPreviewedBytes: Int
+    ) : ParsedDocument
+
+    data class LockedDoc(
+        override val meta: DocumentMeta,
+        val reason: String
+    ) : ParsedDocument
+
+    data class ErrorDoc(
+        override val meta: DocumentMeta,
+        val message: String,
+        val fallbackHex: BinaryFallbackDoc? = null
+    ) : ParsedDocument
+}

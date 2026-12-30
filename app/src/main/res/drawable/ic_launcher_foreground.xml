@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- All VSE (View · Scan · Edit) motifs stay strictly inside Android circular adaptive mask r=32dp -->
+
+    <!-- VIEW: Archival cream paper sheet with folded corner & typographic rules -->
+    <path
+        android:fillColor="#F7F5F0"
+        android:pathData="M37,33 L62,33 L70,41 L70,74 L37,74 Z" />
+    <path
+        android:fillColor="#D9D2C3"
+        android:pathData="M62,33 L62,41 L70,41 Z" />
+    <!-- Document rule lines -->
+    <path
+        android:fillColor="#141518"
+        android:pathData="M42,45h22v2.8h-22zM42,51h16v2.6h-16zM42,61h18v2.6h-18zM42,67h11v2.6h-11z" />
+
+    <!-- SCAN: Signature vermilion 4-corner camera reticle & laser sweep -->
+    <path
+        android:fillColor="#C43625"
+        android:fillAlpha="0.24"
+        android:pathData="M31,54.5h46v5h-46z" />
+    <path
+        android:fillColor="#C43625"
+        android:pathData="M31,55.8h46v2.4h-46z" />
+    <path
+        android:fillColor="#C43625"
+        android:pathData="M32,29h9v2.8h-6.2v6.2h-2.8zM76,29h-9v2.8h6.2v6.2h2.8zM32,79h9v-2.8h-6.2v-6.2h-2.8zM76,79h-9v-2.8h6.2v-6.2h2.8z" />
+
+    <!-- EDIT: Archival drafting stylus entering bottom-right of paper -->
+    <path
+        android:fillColor="#141518"
+        android:pathData="M53.5,69.5 L57.5,60.5 L72.5,45.5 L78.5,51.5 L63.5,66.5 Z" />
+    <path
+        android:fillColor="#1D4ED8"
+        android:pathData="M59.2,60.8 L72.0,48.0 L76.0,52.0 L63.2,64.8 Z" />
+    <path
+        android:fillColor="#C43625"
+        android:pathData="M69.2,50.8 L72.0,48.0 L76.0,52.0 L73.2,54.8 Z" />
+    <path
+        android:fillColor="#F7F5F0"
+        android:pathData="M55.2,67.8 L59.2,60.8 L63.2,64.8 Z" />
+</vector>

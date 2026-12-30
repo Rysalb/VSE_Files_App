@@ -77,7 +77,12 @@ sealed interface AppDestination {
     data object Scanner : AppDestination
     data object CropEnhance : AppDestination
     data object Settings : AppDestination
-    data class Reader(val title: String, val uriString: String) : AppDestination
+    data class Reader(
+        val title: String,
+        val uriString: String,
+        val startInEditMode: Boolean = false,
+        val initialEditTab: Int = 0
+    ) : AppDestination
     data class Tools(
         val initialTab: ToolTab = ToolTab.CONVERT,
         val preselectedUri: String? = null
@@ -1164,6 +1169,17 @@ class VseViewModel(application: Application) : AndroidViewModel(application) {
         openUriInReader(entry.uriString, entry.title, persistToVault = false)
     }
 
+    fun openUriForEdit(uriString: String, fileName: String, initialEditTab: Int) {
+        val isLocalVault = _uiState.value.library.any { it.uriString == uriString }
+        openUriInReader(
+            uriString = uriString,
+            titleOverride = fileName,
+            persistToVault = !isLocalVault,
+            startInEditMode = true,
+            initialEditTab = initialEditTab
+        )
+    }
+
     fun openExternalUri(uri: Uri, overrideName: String? = null, mimeOverride: String? = null) {
         openUriInReader(uri.toString(), overrideName, persistToVault = true, mimeOverride = mimeOverride)
     }
@@ -1172,7 +1188,9 @@ class VseViewModel(application: Application) : AndroidViewModel(application) {
         uriString: String,
         titleOverride: String?,
         persistToVault: Boolean,
-        mimeOverride: String? = null
+        mimeOverride: String? = null,
+        startInEditMode: Boolean = false,
+        initialEditTab: Int = 0
     ) {
         val safeInitialTitle = titleOverride?.takeIf { it.isNotBlank() } ?: run {
             val seg = Uri.parse(uriString).lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':')
@@ -1182,7 +1200,9 @@ class VseViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 destination = AppDestination.Reader(
                     title = safeInitialTitle,
-                    uriString = uriString
+                    uriString = uriString,
+                    startInEditMode = startInEditMode,
+                    initialEditTab = initialEditTab
                 ),
                 isLoadingDoc = true,
                 currentDoc = null,
@@ -1219,7 +1239,12 @@ class VseViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         library = all,
                         currentDoc = persistedDoc,
-                        destination = AppDestination.Reader(entry.title, entry.uriString),
+                        destination = AppDestination.Reader(
+                            title = entry.title,
+                            uriString = entry.uriString,
+                            startInEditMode = startInEditMode,
+                            initialEditTab = initialEditTab
+                        ),
                         isLoadingDoc = false
                     )
                 }

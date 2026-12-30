@@ -82,6 +82,30 @@ fun matchesToolFilter(titleEn: String, titleId: String, keywords: String, query:
         keywords.lowercase().contains(q)
 }
 
+enum class DirectToolAction {
+    IMG_TO_PDF,
+    WORD_TO_PDF,
+    EXCEL_TO_PDF,
+    PPT_TO_PDF,
+    TEXT_TO_PDF,
+    PDF_TO_WORD,
+    PDF_TO_EXCEL,
+    PDF_TO_IMAGE,
+    SPLIT_PDF,
+    COMPRESS_PDF,
+    ORGANIZE_PAGES,
+    CROP_PDF,
+    EDIT_PDF,
+    SIGN_PDF,
+    WATERMARK_PDF,
+    PAGE_NUMBERS_PDF,
+    REDACT_PDF,
+    FILL_FORMS_PDF,
+    PROTECT_PDF,
+    UNLOCK_PDF,
+    MAIL_MERGE
+}
+
 /**
  * Clean, airy "All Tools" catalog inspired by the user's layout reference:
  * Search tools pill -> Horizontal category chips -> Layered document-silhouette + color badge icons
@@ -91,15 +115,13 @@ fun matchesToolFilter(titleEn: String, titleId: String, keywords: String, query:
 fun AllToolsCatalogView(
     isId: Boolean,
     isLandscape: Boolean,
-    firstPdfUri: String?,
-    firstDocUri: String?,
     trashCount: Int,
     onScanDocument: () -> Unit,
     onBatchScan: () -> Unit,
     onIdCardScan: () -> Unit,
     onQrScanner: () -> Unit,
     onOpenToolTab: (ToolTab, String?) -> Unit,
-    onOpenFirstDocForEdit: ((DetectedFormat) -> Boolean) -> Unit,
+    onPickToolSource: (DirectToolAction) -> Unit,
     onOpenBlankPdf: () -> Unit,
     onOpenTrash: () -> Unit,
     onOpenExtractTextOcr: () -> Unit,
@@ -110,7 +132,7 @@ fun AllToolsCatalogView(
     var toolQuery by rememberSaveable { mutableStateOf("") }
     var selectedCat by rememberSaveable { mutableStateOf(ToolCategoryKey.ALL) }
 
-    val allTools = remember(firstPdfUri, firstDocUri, trashCount, p.isDark) {
+    val allTools = remember(trashCount, p.isDark) {
         listOf(
             // SCAN
             LayeredToolCardData("scan_doc", "Pindai Dokumen", "Scan Document", "camera scan ocr paper", ToolCategoryKey.SCAN, Color(0xFFD1FAE5), Color(0xFF059669), VseIcons.DocumentScanner, onScanDocument),
@@ -118,37 +140,37 @@ fun AllToolsCatalogView(
             LayeredToolCardData("id_card", "Pindai KTP / ID", "ID Card Scan", "ktp sim card front back", ToolCategoryKey.SCAN, Color(0xFFDBEAFE), Color(0xFF2563EB), ToolIcons.IdCardBadge, onIdCardScan),
             LayeredToolCardData("qr_scan", "Pindai QR", "QR Scanner", "qr barcode link code", ToolCategoryKey.SCAN, Color(0xFFEDE9FE), Color(0xFF7C3AED), ToolIcons.QrCodeIcon, onQrScanner),
 
-            // CONVERT TO PDF
-            LayeredToolCardData("img_pdf", "Gambar ke PDF", "Image to PDF", "jpg png photo gallery", ToolCategoryKey.TO_PDF, Color(0xFFFEE2E2), Color(0xFFDC2626), ToolIcons.ImageToPdf) { onOpenToolTab(ToolTab.CONVERT, null) },
-            LayeredToolCardData("word_pdf", "Word ke PDF", "Word to PDF", "docx doc rtf convert", ToolCategoryKey.TO_PDF, Color(0xFFDBEAFE), Color(0xFF2563EB), ToolIcons.OfficeToPdf) { onOpenToolTab(ToolTab.CONVERT, firstDocUri) },
-            LayeredToolCardData("xls_pdf", "Excel ke PDF", "Excel to PDF", "xlsx xls csv sheet", ToolCategoryKey.TO_PDF, Color(0xFFDCFCE7), Color(0xFF16A34A), ToolIcons.ExcelGrid) { onOpenToolTab(ToolTab.CONVERT, null) },
-            LayeredToolCardData("ppt_pdf", "PPT ke PDF", "PPT to PDF", "pptx ppt slides", ToolCategoryKey.TO_PDF, Color(0xFFFFEDD5), Color(0xFFEA580C), ToolIcons.SlidesDeck) { onOpenToolTab(ToolTab.CONVERT, null) },
-            LayeredToolCardData("txt_pdf", "Teks ke PDF", "Text to PDF", "txt md html code", ToolCategoryKey.TO_PDF, Color(0xFFE2E8F0), Color(0xFF334155), ToolIcons.PdfToText) { onOpenToolTab(ToolTab.CONVERT, null) },
+            // CONVERT TO PDF (direct source picker)
+            LayeredToolCardData("img_pdf", "Gambar ke PDF", "Image to PDF", "jpg png photo gallery", ToolCategoryKey.TO_PDF, Color(0xFFFEE2E2), Color(0xFFDC2626), ToolIcons.ImageToPdf) { onPickToolSource(DirectToolAction.IMG_TO_PDF) },
+            LayeredToolCardData("word_pdf", "Word ke PDF", "Word to PDF", "docx doc rtf convert", ToolCategoryKey.TO_PDF, Color(0xFFDBEAFE), Color(0xFF2563EB), ToolIcons.OfficeToPdf) { onPickToolSource(DirectToolAction.WORD_TO_PDF) },
+            LayeredToolCardData("xls_pdf", "Excel ke PDF", "Excel to PDF", "xlsx xls csv sheet", ToolCategoryKey.TO_PDF, Color(0xFFDCFCE7), Color(0xFF16A34A), ToolIcons.ExcelGrid) { onPickToolSource(DirectToolAction.EXCEL_TO_PDF) },
+            LayeredToolCardData("ppt_pdf", "PPT ke PDF", "PPT to PDF", "pptx ppt slides", ToolCategoryKey.TO_PDF, Color(0xFFFFEDD5), Color(0xFFEA580C), ToolIcons.SlidesDeck) { onPickToolSource(DirectToolAction.PPT_TO_PDF) },
+            LayeredToolCardData("txt_pdf", "Teks ke PDF", "Text to PDF", "txt md html code", ToolCategoryKey.TO_PDF, Color(0xFFE2E8F0), Color(0xFF334155), ToolIcons.PdfToText) { onPickToolSource(DirectToolAction.TEXT_TO_PDF) },
 
-            // CONVERT FROM PDF
-            LayeredToolCardData("pdf_word", "PDF ke Word", "PDF to Word", "docx editable convert", ToolCategoryKey.FROM_PDF, Color(0xFFDBEAFE), Color(0xFF2563EB), ToolIcons.PdfToWord) { onOpenToolTab(ToolTab.CONVERT, firstPdfUri) },
-            LayeredToolCardData("pdf_xls", "PDF ke Excel", "PDF to Excel", "xlsx table spreadsheet", ToolCategoryKey.FROM_PDF, Color(0xFFDCFCE7), Color(0xFF16A34A), ToolIcons.PdfToExcel) { onOpenToolTab(ToolTab.CONVERT, firstPdfUri) },
-            LayeredToolCardData("pdf_img", "PDF ke Gambar", "PDF to Image", "png jpg zip export", ToolCategoryKey.FROM_PDF, Color(0xFFF3E8FF), Color(0xFF9333EA), ToolIcons.PdfToImage) { onOpenToolTab(ToolTab.CONVERT, firstPdfUri) },
+            // CONVERT FROM PDF (direct source picker)
+            LayeredToolCardData("pdf_word", "PDF ke Word", "PDF to Word", "docx editable convert", ToolCategoryKey.FROM_PDF, Color(0xFFDBEAFE), Color(0xFF2563EB), ToolIcons.PdfToWord) { onPickToolSource(DirectToolAction.PDF_TO_WORD) },
+            LayeredToolCardData("pdf_xls", "PDF ke Excel", "PDF to Excel", "xlsx table spreadsheet", ToolCategoryKey.FROM_PDF, Color(0xFFDCFCE7), Color(0xFF16A34A), ToolIcons.PdfToExcel) { onPickToolSource(DirectToolAction.PDF_TO_EXCEL) },
+            LayeredToolCardData("pdf_img", "PDF ke Gambar", "PDF to Image", "png jpg zip export", ToolCategoryKey.FROM_PDF, Color(0xFFF3E8FF), Color(0xFF9333EA), ToolIcons.PdfToImage) { onPickToolSource(DirectToolAction.PDF_TO_IMAGE) },
 
             // ORGANIZE
             LayeredToolCardData("merge", "Gabung PDF", "Merge PDF", "combine join multiple", ToolCategoryKey.ORGANIZE, Color(0xFFEDE9FE), Color(0xFF7C3AED), VseIcons.MergeLayers) { onOpenToolTab(ToolTab.MERGE_PDF, null) },
-            LayeredToolCardData("split", "Pisah PDF", "Split PDF", "extract pages range", ToolCategoryKey.ORGANIZE, Color(0xFFD1FAE5), Color(0xFF059669), ToolIcons.SplitPages) { onOpenToolTab(ToolTab.SPLIT_COMPRESS, firstPdfUri) },
-            LayeredToolCardData("organize", "Atur Halaman", "Organize Pages", "rotate reorder delete", ToolCategoryKey.ORGANIZE, Color(0xFFFEF3C7), Color(0xFFD97706), ToolIcons.RotatePage) { onOpenFirstDocForEdit { it == DetectedFormat.PDF } },
-            LayeredToolCardData("crop", "Potong PDF", "Crop PDF", "trim margin cropbox", ToolCategoryKey.ORGANIZE, Color(0xFFF3E8FF), Color(0xFF9333EA), ToolIcons.CropFrame) { onOpenFirstDocForEdit { it == DetectedFormat.PDF } },
+            LayeredToolCardData("split", "Pisah PDF", "Split PDF", "extract pages range", ToolCategoryKey.ORGANIZE, Color(0xFFD1FAE5), Color(0xFF059669), ToolIcons.SplitPages) { onPickToolSource(DirectToolAction.SPLIT_PDF) },
+            LayeredToolCardData("organize", "Atur Halaman", "Organize Pages", "rotate reorder delete", ToolCategoryKey.ORGANIZE, Color(0xFFFEF3C7), Color(0xFFD97706), ToolIcons.RotatePage) { onPickToolSource(DirectToolAction.ORGANIZE_PAGES) },
+            LayeredToolCardData("crop", "Potong PDF", "Crop PDF", "trim margin cropbox", ToolCategoryKey.ORGANIZE, Color(0xFFF3E8FF), Color(0xFF9333EA), ToolIcons.CropFrame) { onPickToolSource(DirectToolAction.CROP_PDF) },
             LayeredToolCardData("blank", "PDF Kosong", "Blank PDF", "new create empty page", ToolCategoryKey.ORGANIZE, Color(0xFFCFFAFE), Color(0xFF0891B2), ToolIcons.BlankDocPlus, onOpenBlankPdf),
 
-            // EDIT & SIGN
-            LayeredToolCardData("edit_pdf", "Edit PDF", "Edit PDF", "draw highlight text shapes", ToolCategoryKey.EDIT_SIGN, Color(0xFFFCE7F3), Color(0xFFDB2777), VseIcons.Highlighter) { onOpenFirstDocForEdit { it == DetectedFormat.PDF } },
-            LayeredToolCardData("sign_pdf", "Tanda Tangan", "Sign PDF", "signature draw png", ToolCategoryKey.EDIT_SIGN, Color(0xFFDBEAFE), Color(0xFF3B82F6), ToolIcons.SignNib) { onOpenFirstDocForEdit { it == DetectedFormat.PDF } },
-            LayeredToolCardData("watermark", "Watermark", "Watermark", "stamp diagonal text", ToolCategoryKey.EDIT_SIGN, Color(0xFFCFFAFE), Color(0xFF0E7490), ToolIcons.WatermarkStamp) { onOpenFirstDocForEdit { it == DetectedFormat.PDF } },
-            LayeredToolCardData("page_num", "Nomor Hal", "Page Numbers", "footer numbering", ToolCategoryKey.EDIT_SIGN, Color(0xFFF3E8FF), Color(0xFF9333EA), ToolIcons.PageNumbersIcon) { onOpenFirstDocForEdit { it == DetectedFormat.PDF } },
-            LayeredToolCardData("redact", "Redaksi", "Redact PDF", "hide black sensitive", ToolCategoryKey.EDIT_SIGN, Color(0xFFE2E8F0), Color(0xFF1F2937), ToolIcons.RedactBar) { onOpenFirstDocForEdit { it == DetectedFormat.PDF } },
-            LayeredToolCardData("forms", "AcroForm", "Fill Forms", "checkbox radio input", ToolCategoryKey.EDIT_SIGN, Color(0xFFDBEAFE), Color(0xFF1D4ED8), ToolIcons.FormCheck) { onOpenFirstDocForEdit { it == DetectedFormat.PDF } },
-            LayeredToolCardData("mail_merge", "Mail Merge", "Mail Merge", "word csv xlsx template", ToolCategoryKey.EDIT_SIGN, Color(0xFFE0E7FF), Color(0xFF4F46E5), ToolIcons.MailMergeIcon) { onOpenFirstDocForEdit { it == DetectedFormat.DOCX || it == DetectedFormat.RTF } },
+            // EDIT & SIGN (direct source picker + exact editor tab deep-link)
+            LayeredToolCardData("edit_pdf", "Edit PDF", "Edit PDF", "draw highlight text shapes", ToolCategoryKey.EDIT_SIGN, Color(0xFFFCE7F3), Color(0xFFDB2777), VseIcons.Highlighter) { onPickToolSource(DirectToolAction.EDIT_PDF) },
+            LayeredToolCardData("sign_pdf", "Tanda Tangan", "Sign PDF", "signature draw png", ToolCategoryKey.EDIT_SIGN, Color(0xFFDBEAFE), Color(0xFF3B82F6), ToolIcons.SignNib) { onPickToolSource(DirectToolAction.SIGN_PDF) },
+            LayeredToolCardData("watermark", "Watermark", "Watermark", "stamp diagonal text", ToolCategoryKey.EDIT_SIGN, Color(0xFFCFFAFE), Color(0xFF0E7490), ToolIcons.WatermarkStamp) { onPickToolSource(DirectToolAction.WATERMARK_PDF) },
+            LayeredToolCardData("page_num", "Nomor Hal", "Page Numbers", "footer numbering", ToolCategoryKey.EDIT_SIGN, Color(0xFFF3E8FF), Color(0xFF9333EA), ToolIcons.PageNumbersIcon) { onPickToolSource(DirectToolAction.PAGE_NUMBERS_PDF) },
+            LayeredToolCardData("redact", "Redaksi", "Redact PDF", "hide black sensitive", ToolCategoryKey.EDIT_SIGN, Color(0xFFE2E8F0), Color(0xFF1F2937), ToolIcons.RedactBar) { onPickToolSource(DirectToolAction.REDACT_PDF) },
+            LayeredToolCardData("forms", "AcroForm", "Fill Forms", "checkbox radio input", ToolCategoryKey.EDIT_SIGN, Color(0xFFDBEAFE), Color(0xFF1D4ED8), ToolIcons.FormCheck) { onPickToolSource(DirectToolAction.FILL_FORMS_PDF) },
+            LayeredToolCardData("mail_merge", "Mail Merge", "Mail Merge", "word csv xlsx template", ToolCategoryKey.EDIT_SIGN, Color(0xFFE0E7FF), Color(0xFF4F46E5), ToolIcons.MailMergeIcon) { onPickToolSource(DirectToolAction.MAIL_MERGE) },
 
-            // SECURITY
-            LayeredToolCardData("protect", "Kunci PDF", "Protect PDF", "password encrypt aes", ToolCategoryKey.SECURITY, Color(0xFFFEE2E2), Color(0xFFDC2626), VseIcons.Lock) { onOpenFirstDocForEdit { it == DetectedFormat.PDF } },
-            LayeredToolCardData("unlock", "Buka Kunci", "Unlock PDF", "decrypt remove password", ToolCategoryKey.SECURITY, Color(0xFFFFEDD5), Color(0xFFEA580C), ToolIcons.LockOpen) { onOpenFirstDocForEdit { it == DetectedFormat.PDF } },
+            // SECURITY (direct source picker + Lock tab)
+            LayeredToolCardData("protect", "Kunci PDF", "Protect PDF", "password encrypt aes", ToolCategoryKey.SECURITY, Color(0xFFFEE2E2), Color(0xFFDC2626), VseIcons.Lock) { onPickToolSource(DirectToolAction.PROTECT_PDF) },
+            LayeredToolCardData("unlock", "Buka Kunci", "Unlock PDF", "decrypt remove password", ToolCategoryKey.SECURITY, Color(0xFFFFEDD5), Color(0xFFEA580C), ToolIcons.LockOpen) { onPickToolSource(DirectToolAction.UNLOCK_PDF) },
             LayeredToolCardData(
                 "trash",
                 if (trashCount > 0) "Sampah ($trashCount)" else "Sampah",
@@ -162,7 +184,7 @@ fun AllToolsCatalogView(
             ),
 
             // OPTIMIZE & OCR
-            LayeredToolCardData("compress", "Kompres PDF", "Compress PDF", "shrink size smaller", ToolCategoryKey.OPTIMIZE, Color(0xFFDCFCE7), Color(0xFF16A34A), ToolIcons.CompressBox) { onOpenToolTab(ToolTab.SPLIT_COMPRESS, firstPdfUri) },
+            LayeredToolCardData("compress", "Kompres PDF", "Compress PDF", "shrink size smaller", ToolCategoryKey.OPTIMIZE, Color(0xFFDCFCE7), Color(0xFF16A34A), ToolIcons.CompressBox) { onPickToolSource(DirectToolAction.COMPRESS_PDF) },
             LayeredToolCardData("extract_ocr", "Ekstrak Teks", "Extract text", "ocr scan copy txt image", ToolCategoryKey.OPTIMIZE, Color(0xFFDBEAFE), Color(0xFF2563EB), ToolIcons.PdfToText, onOpenExtractTextOcr),
             LayeredToolCardData("searchable_ocr", "PDF Bisa Dicari", "Searchable PDF", "ocr searchable layer scan", ToolCategoryKey.OPTIMIZE, Color(0xFFD1FAE5), Color(0xFF059669), ToolIcons.SearchablePdfIcon, onOpenSearchablePdfOcr)
         )

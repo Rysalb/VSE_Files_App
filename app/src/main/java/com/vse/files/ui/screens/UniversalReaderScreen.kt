@@ -215,8 +215,11 @@ fun UniversalReaderScreen(
     var retainedDoc by remember { mutableStateOf(state.currentDoc) }
     if (state.currentDoc != null) retainedDoc = state.currentDoc
     val doc = state.currentDoc ?: retainedDoc
-    val title = doc?.meta?.fileName ?: (state.destination as? com.vse.files.AppDestination.Reader)?.title ?: strings.documentFallbackTitle
-    var isEditMode by rememberSaveable(doc?.meta?.sourceUri, doc?.meta?.fileName) { mutableStateOf(false) }
+    val readerDest = state.destination as? com.vse.files.AppDestination.Reader
+    val title = doc?.meta?.fileName ?: readerDest?.title ?: strings.documentFallbackTitle
+    var isEditMode by rememberSaveable(doc?.meta?.sourceUri, doc?.meta?.fileName, readerDest?.startInEditMode) {
+        mutableStateOf(readerDest?.startInEditMode == true)
+    }
     var hasUnsavedEdits by rememberSaveable(doc?.meta?.sourceUri, isEditMode) { mutableStateOf(false) }
     var pendingExitAction by remember { mutableIntStateOf(0) } // 1 = exit edit mode, 2 = navigate back
     var moreMenuExpanded by remember { mutableStateOf(false) }
@@ -610,6 +613,7 @@ fun UniversalReaderScreen(
                             doc = activeDoc,
                             strings = strings,
                             isId = isIdLang,
+                            initialTab = readerDest?.initialEditTab ?: 0,
                             onDirtyChange = { hasUnsavedEdits = it },
                             onApplyRedactions = { boxes ->
                                 hasUnsavedEdits = false
@@ -689,6 +693,7 @@ fun UniversalReaderScreen(
                             doc = activeDoc,
                             strings = strings,
                             isId = isIdLang,
+                            initialRibbonTab = readerDest?.initialEditTab ?: 0,
                             library = state.library,
                             onDirtyChange = { hasUnsavedEdits = it },
                             onExportMailMerge = { blocks, meta, dataUri, dataName, asZip ->
@@ -1658,21 +1663,38 @@ private fun WordReaderView(
                                 )
                             }
                             is WordBlock.Paragraph -> {
-                                val prefix = when {
-                                    block.isBullet -> "•  "
-                                    block.listIndex != null -> "${block.listIndex}.  "
-                                    else -> ""
-                                }
-                                val startPad = (block.indentLevel * 14).dp
-                                Row(modifier = Modifier.padding(start = startPad)) {
-                                    if (prefix.isNotEmpty()) {
-                                        Text(prefix, color = p.accentInk, fontWeight = FontWeight.Bold)
+                                if (block.pageBreakBefore) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        HorizontalDivider(modifier = Modifier.weight(1f), color = p.border)
+                                        Text(
+                                            text = if (strings.pageLabel.equals("hal", true)) "Ganti halaman" else "Page break",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = p.mute
+                                        )
+                                        HorizontalDivider(modifier = Modifier.weight(1f), color = p.border)
                                     }
-                                    Text(
-                                        text = applySearchHighlight(buildRichAnnotatedString(block.runs, p.ink), qTrim, isActiveBlock),
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        color = p.ink
-                                    )
+                                }
+                                if (block.runs.isNotEmpty()) {
+                                    val prefix = when {
+                                        block.isBullet -> "•  "
+                                        block.listIndex != null -> "${block.listIndex}.  "
+                                        else -> ""
+                                    }
+                                    val startPad = (block.indentLevel * 14).dp
+                                    Row(modifier = Modifier.padding(start = startPad)) {
+                                        if (prefix.isNotEmpty()) {
+                                            Text(prefix, color = p.accentInk, fontWeight = FontWeight.Bold)
+                                        }
+                                        Text(
+                                            text = applySearchHighlight(buildRichAnnotatedString(block.runs, p.ink), qTrim, isActiveBlock),
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            color = p.ink
+                                        )
+                                    }
                                 }
                             }
                             is WordBlock.Table -> {

@@ -141,6 +141,7 @@ fun PdfEditorView(
     doc: ParsedDocument.PdfDoc,
     strings: AppStrings,
     isId: Boolean = false,
+    initialTab: Int = 0,
     onDirtyChange: (Boolean) -> Unit = {},
     onApplyRedactions: (List<PdfRedactionBox>) -> Unit = {},
     onApplyOverlays: (List<PdfTextOverlayBox>) -> Unit = {},
@@ -171,7 +172,7 @@ fun PdfEditorView(
         onDirtyChange(true)
     }
 
-    var activeTab by remember { mutableIntStateOf(0) } // 0=Pages, 1=Stamp, 2=Sign, 3=Overlay, 4=Redact, 5=Forms, 6=Notes, 7=Lock, 8=Draw/Highlight
+    var activeTab by remember(doc.meta.sourceUri, initialTab) { mutableIntStateOf(initialTab) } // 0=Pages, 1=Stamp, 2=Sign, 3=Overlay, 4=Redact, 5=Forms, 6=Notes, 7=Lock, 8=Draw/Highlight, 9=Shapes/Media, 10=Crop
     var showMoreToolsSheet by remember { mutableStateOf(false) }
     var addPageNumbers by remember { mutableStateOf(false) }
 
@@ -890,6 +891,7 @@ fun WordEditorView(
     doc: ParsedDocument.WordDoc,
     strings: AppStrings,
     isId: Boolean = false,
+    initialRibbonTab: Int = 0,
     library: List<LibraryEntry> = emptyList(),
     onDirtyChange: (Boolean) -> Unit = {},
     onExportMailMerge: (List<WordBlock>, WordExtraMeta, String, String, Boolean) -> Unit = { _, _, _, _, _ -> },
@@ -948,7 +950,7 @@ fun WordEditorView(
     val undoStack = remember { mutableStateListOf<List<EditableWordItem>>() }
     val redoStack = remember { mutableStateListOf<List<EditableWordItem>>() }
     var activeIdx by remember { mutableIntStateOf(0) }
-    var ribbonTab by remember { mutableIntStateOf(0) } // 0=Home, 1=Insert, 2=Outline, 3=Find
+    var ribbonTab by remember(doc.meta.sourceUri, initialRibbonTab) { mutableIntStateOf(initialRibbonTab) } // 0=Home, 1=Insert, 2=Outline, 3=Find, 4=Layout, 5=Track, 6=Mail Merge
     var findQuery by remember { mutableStateOf("") }
     var replaceQuery by remember { mutableStateOf("") }
     var findFeedback by remember { mutableStateOf<String?>(null) }

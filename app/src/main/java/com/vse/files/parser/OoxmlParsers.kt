@@ -159,6 +159,7 @@ object OoxmlParsers {
         var inParagraph = false
         var pStyle = ""
         var isBullet = false
+        var pageBreakBefore = false
         var numId = ""
         var ilvl = 0
         val currentRuns = ArrayList<TextRun>()
@@ -205,7 +206,7 @@ object OoxmlParsers {
                     activeCellFrame.cellText.append('\n')
                 }
                 activeCellFrame.cellText.append(mergedText.trim())
-            } else if (mergedText.isNotEmpty() || currentRuns.isNotEmpty()) {
+            } else if (mergedText.isNotEmpty() || currentRuns.isNotEmpty() || pageBreakBefore) {
                 val headingLevel = parseHeadingLevel(pStyle)
                 if (headingLevel > 0) {
                     listCounter = 0
@@ -228,7 +229,8 @@ object OoxmlParsers {
                             runs = currentRuns.toList(),
                             isBullet = isBullet,
                             listIndex = orderedIndex,
-                            indentLevel = ilvl
+                            indentLevel = ilvl,
+                            pageBreakBefore = pageBreakBefore
                         )
                     )
                 }
@@ -237,6 +239,7 @@ object OoxmlParsers {
             inParagraph = false
             pStyle = ""
             isBullet = false
+            pageBreakBefore = false
             numId = ""
             ilvl = 0
         }
@@ -261,9 +264,14 @@ object OoxmlParsers {
                             inParagraph = true
                             pStyle = ""
                             isBullet = false
+                            pageBreakBefore = false
                             numId = ""
                             ilvl = 0
                             currentRuns.clear()
+                        }
+                        "pageBreakBefore" -> if (inParagraph) {
+                            val v = tok.attributes["val"] ?: tok.attributes["w:val"]
+                            if (v == null || (v != "0" && v != "false")) pageBreakBefore = true
                         }
                         "pStyle" -> if (inParagraph) {
                             pStyle = tok.attributes["val"] ?: ""
@@ -335,7 +343,12 @@ object OoxmlParsers {
                             inText = true
                         }
                         "br" -> if (inRun) {
-                            runText.append('\n')
+                            val brType = tok.attributes["type"] ?: tok.attributes["w:type"]
+                            if (brType.equals("page", ignoreCase = true)) {
+                                pageBreakBefore = true
+                            } else {
+                                runText.append('\n')
+                            }
                         }
                         "tab" -> if (inRun) {
                             runText.append("    ")

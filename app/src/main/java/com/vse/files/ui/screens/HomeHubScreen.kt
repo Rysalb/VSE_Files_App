@@ -114,6 +114,17 @@ private data class HubToolItem(
     val onClick: () -> Unit
 )
 
+private data class ToolPickerMeta(
+    val titleId: String,
+    val titleEn: String,
+    val subId: String,
+    val subEn: String,
+    val mimes: Array<String>,
+    val btnId: String,
+    val btnEn: String,
+    val formatFilter: (DetectedFormat) -> Boolean
+)
+
 /**
  * Clean-room editorial VSE Files Hub combining:
  * - Warm Paper / Obsidian archival visual identity (distinct VSE Files brand)
@@ -129,6 +140,7 @@ fun HomeHubScreen(
     onScanClick: () -> Unit,
     onOpenFileClick: () -> Unit,
     onOpenToolTab: (ToolTab, String?) -> Unit,
+    onOpenToolSourceForEdit: (uriString: String, fileName: String, initialEditTab: Int) -> Unit = { _, _, _ -> },
     onBrowseFolderClick: () -> Unit,
     onPickAnotherFolder: () -> Unit,
     onFolderFileClick: (DeviceFolderFile) -> Unit,
@@ -173,6 +185,7 @@ fun HomeHubScreen(
     var blankPages by remember { mutableStateOf("1") }
     var blankSize by remember { mutableStateOf("A4") }
     var blankLandscape by remember { mutableStateOf(false) }
+    var pendingToolAction by remember { mutableStateOf<DirectToolAction?>(null) }
     var showIdCardDialog by remember { mutableStateOf(false) }
     var ocrPickerMode by remember { mutableStateOf<String?>(null) } // "extract" | "searchable"
     var qrScannedValue by remember { mutableStateOf<String?>(null) }
@@ -309,8 +322,6 @@ fun HomeHubScreen(
                     2 -> AllToolsCatalogView(
                         isId = isId,
                         isLandscape = isLandscape,
-                        firstPdfUri = state.library.firstOrNull { it.format == DetectedFormat.PDF }?.uriString,
-                        firstDocUri = state.library.firstOrNull()?.uriString,
                         trashCount = state.trashEntries.size,
                         onScanDocument = onScanClick,
                         onBatchScan = onBatchScanClick,
@@ -337,10 +348,7 @@ fun HomeHubScreen(
                             }
                         },
                         onOpenToolTab = onOpenToolTab,
-                        onOpenFirstDocForEdit = { formatFilter ->
-                            val found = state.library.firstOrNull { formatFilter(it.format) }
-                            if (found != null) onEntryClick(found) else onOpenFileClick()
-                        },
+                        onPickToolSource = { action -> pendingToolAction = action },
                         onOpenBlankPdf = {
                             blankTitle = if (isId) "Dokumen Baru" else "Blank Document"
                             blankPages = "1"
@@ -951,6 +959,85 @@ fun HomeHubScreen(
                 }) { Text(if (isId) "Buat" else "Create", color = p.accentInk) }
             },
             dismissButton = { TextButton(onClick = { showBlankPdfDialog = false }) { Text(strings.cancel, color = p.mute) } }
+        )
+    }
+
+    // Direct source picker for all Convert / Organize / Edit / Sign / Security / Mail Merge cards
+    pendingToolAction?.let { action ->
+        val pdfOnlyFilter: (DetectedFormat) -> Boolean = { it == DetectedFormat.PDF }
+        val wordFilter: (DetectedFormat) -> Boolean = {
+            it == DetectedFormat.DOCX || it == DetectedFormat.DOC_LEGACY || it == DetectedFormat.RTF
+        }
+        val sheetFilter: (DetectedFormat) -> Boolean = {
+            it == DetectedFormat.XLSX || it == DetectedFormat.XLS_LEGACY || it == DetectedFormat.CSV || it == DetectedFormat.TSV
+        }
+        val pptFilter: (DetectedFormat) -> Boolean = {
+            it == DetectedFormat.PPTX || it == DetectedFormat.PPT_LEGACY
+        }
+        val textFilter: (DetectedFormat) -> Boolean = {
+            it == DetectedFormat.MARKDOWN || it == DetectedFormat.HTML || it == DetectedFormat.CODE_TEXT
+        }
+        val imgFilter: (DetectedFormat) -> Boolean = { it == DetectedFormat.IMAGE }
+
+        val (titleId, titleEn, subId, subEn, mimes, btnId, btnEn, fmtFilter) = when (action) {
+            DirectToolAction.IMG_TO_PDF -> ToolPickerMeta("Gambar ke PDF", "Image to PDF", "Pilih gambar untuk dikonversi ke PDF.", "Pick an image to convert to PDF.", arrayOf("image/*"), "Pilih Gambar dari Perangkat", "Pick Image from Device", imgFilter)
+            DirectToolAction.WORD_TO_PDF -> ToolPickerMeta("Word ke PDF", "Word to PDF", "Pilih dokumen Word/RTF untuk dikonversi ke PDF.", "Pick a Word/RTF file to convert to PDF.", arrayOf("application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/msword", "application/rtf", "text/rtf"), "Pilih Word dari Perangkat", "Pick Word from Device", wordFilter)
+            DirectToolAction.EXCEL_TO_PDF -> ToolPickerMeta("Excel ke PDF", "Excel to PDF", "Pilih file Excel/CSV untuk dikonversi ke PDF.", "Pick an Excel/CSV file to convert to PDF.", arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/vnd.ms-excel", "text/csv", "text/tab-separated-values"), "Pilih Spreadsheet dari Perangkat", "Pick Spreadsheet from Device", sheetFilter)
+            DirectToolAction.PPT_TO_PDF -> ToolPickerMeta("PPT ke PDF", "PPT to PDF", "Pilih presentasi PowerPoint untuk dikonversi ke PDF.", "Pick a PowerPoint file to convert to PDF.", arrayOf("application/vnd.openxmlformats-officedocument.presentationml.presentation", "application/vnd.ms-powerpoint"), "Pilih PPT dari Perangkat", "Pick PPT from Device", pptFilter)
+            DirectToolAction.TEXT_TO_PDF -> ToolPickerMeta("Teks ke PDF", "Text to PDF", "Pilih file Markdown, HTML, atau TXT untuk dikonversi ke PDF.", "Pick a Markdown, HTML, or TXT file to convert to PDF.", arrayOf("text/*"), "Pilih Teks dari Perangkat", "Pick Text File from Device", textFilter)
+            DirectToolAction.PDF_TO_WORD -> ToolPickerMeta("PDF ke Word", "PDF to Word", "Pilih file PDF yang ingin diekspor ke DOCX.", "Pick a PDF to export to editable DOCX.", arrayOf("application/pdf"), "Pilih PDF dari Perangkat", "Pick PDF from Device", pdfOnlyFilter)
+            DirectToolAction.PDF_TO_EXCEL -> ToolPickerMeta("PDF ke Excel", "PDF to Excel", "Pilih file PDF yang ingin diekspor ke XLSX.", "Pick a PDF to export to XLSX.", arrayOf("application/pdf"), "Pilih PDF dari Perangkat", "Pick PDF from Device", pdfOnlyFilter)
+            DirectToolAction.PDF_TO_IMAGE -> ToolPickerMeta("PDF ke Gambar", "PDF to Image", "Pilih file PDF untuk diekspor menjadi gambar PNG.", "Pick a PDF to export pages as PNG images.", arrayOf("application/pdf"), "Pilih PDF dari Perangkat", "Pick PDF from Device", pdfOnlyFilter)
+            DirectToolAction.SPLIT_PDF -> ToolPickerMeta("Pisah PDF", "Split PDF", "Pilih file PDF untuk diekspor sebagian halaman.", "Pick a PDF to extract specific pages.", arrayOf("application/pdf"), "Pilih PDF dari Perangkat", "Pick PDF from Device", pdfOnlyFilter)
+            DirectToolAction.COMPRESS_PDF -> ToolPickerMeta("Kompres PDF", "Compress PDF", "Pilih file PDF yang ingin diperkecil ukurannya.", "Pick a PDF to shrink file size.", arrayOf("application/pdf"), "Pilih PDF dari Perangkat", "Pick PDF from Device", pdfOnlyFilter)
+            DirectToolAction.ORGANIZE_PAGES -> ToolPickerMeta("Atur Halaman PDF", "Organize PDF Pages", "Buka langsung di tab Halaman (putar, urut, hapus).", "Opens directly in the Pages editor tab.", arrayOf("application/pdf"), "Pilih PDF dari Perangkat", "Pick PDF from Device", pdfOnlyFilter)
+            DirectToolAction.CROP_PDF -> ToolPickerMeta("Potong Margin PDF", "Crop PDF Margins", "Buka langsung di tab Potong Margin (CropBox).", "Opens directly in the Crop PDF tab.", arrayOf("application/pdf"), "Pilih PDF dari Perangkat", "Pick PDF from Device", pdfOnlyFilter)
+            DirectToolAction.EDIT_PDF -> ToolPickerMeta("Edit PDF", "Edit PDF", "Buka langsung di tab Coret & Stabilo.", "Opens directly in the Draw & Highlight editor.", arrayOf("application/pdf"), "Pilih PDF dari Perangkat", "Pick PDF from Device", pdfOnlyFilter)
+            DirectToolAction.SIGN_PDF -> ToolPickerMeta("Tanda Tangan PDF", "Sign PDF", "Buka langsung di tab Tanda Tangan.", "Opens directly in the Sign PDF tab.", arrayOf("application/pdf"), "Pilih PDF dari Perangkat", "Pick PDF from Device", pdfOnlyFilter)
+            DirectToolAction.WATERMARK_PDF -> ToolPickerMeta("Watermark PDF", "Watermark PDF", "Buka langsung di tab Stempel & Watermark.", "Opens directly in the Stamp & Watermark tab.", arrayOf("application/pdf"), "Pilih PDF dari Perangkat", "Pick PDF from Device", pdfOnlyFilter)
+            DirectToolAction.PAGE_NUMBERS_PDF -> ToolPickerMeta("Nomor Halaman PDF", "Page Numbers", "Buka langsung di tab Stempel & Nomor Halaman.", "Opens directly in the Stamp & Page Numbers tab.", arrayOf("application/pdf"), "Pilih PDF dari Perangkat", "Pick PDF from Device", pdfOnlyFilter)
+            DirectToolAction.REDACT_PDF -> ToolPickerMeta("Redaksi Permanen", "Redact PDF", "Buka langsung di tab Redaksi (outline TOC dipertahankan).", "Opens directly in the Redact tab (preserves TOC outline).", arrayOf("application/pdf"), "Pilih PDF dari Perangkat", "Pick PDF from Device", pdfOnlyFilter)
+            DirectToolAction.FILL_FORMS_PDF -> ToolPickerMeta("Isi Formulir AcroForm", "Fill AcroForm PDF", "Buka langsung di tab Formulir.", "Opens directly in the Forms tab.", arrayOf("application/pdf"), "Pilih PDF dari Perangkat", "Pick PDF from Device", pdfOnlyFilter)
+            DirectToolAction.PROTECT_PDF -> ToolPickerMeta("Kunci PDF (AES-128)", "Protect PDF (AES-128)", "Buka langsung di tab Kunci & Dekripsi.", "Opens directly in the Password Lock tab.", arrayOf("application/pdf"), "Pilih PDF dari Perangkat", "Pick PDF from Device", pdfOnlyFilter)
+            DirectToolAction.UNLOCK_PDF -> ToolPickerMeta("Buka Kunci PDF", "Unlock PDF", "Buka langsung di tab Kunci & Dekripsi.", "Opens directly in the Password Lock tab.", arrayOf("application/pdf"), "Pilih PDF dari Perangkat", "Pick PDF from Device", pdfOnlyFilter)
+            DirectToolAction.MAIL_MERGE -> ToolPickerMeta("Mail Merge Word", "Word Mail Merge", "Buka langsung di tab Mail Merge (DOCX dengan page break XML).", "Opens directly in the Mail Merge tab (XML page breaks).", arrayOf("application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/msword", "application/rtf", "text/rtf"), "Pilih Word dari Perangkat", "Pick Word from Device", wordFilter)
+        }
+
+        ToolSourcePickerSheet(
+            title = if (isId) titleId else titleEn,
+            subtitle = if (isId) subId else subEn,
+            library = state.library,
+            isId = isId,
+            deviceMimeTypes = mimes,
+            pickButtonLabelId = btnId,
+            pickButtonLabelEn = btnEn,
+            formatFilter = fmtFilter,
+            onDismiss = { pendingToolAction = null },
+            onPickedSource = { uriStr, fileName ->
+                when (action) {
+                    DirectToolAction.IMG_TO_PDF,
+                    DirectToolAction.WORD_TO_PDF,
+                    DirectToolAction.EXCEL_TO_PDF,
+                    DirectToolAction.PPT_TO_PDF,
+                    DirectToolAction.TEXT_TO_PDF,
+                    DirectToolAction.PDF_TO_WORD,
+                    DirectToolAction.PDF_TO_EXCEL,
+                    DirectToolAction.PDF_TO_IMAGE -> onOpenToolTab(ToolTab.CONVERT, uriStr)
+                    DirectToolAction.SPLIT_PDF,
+                    DirectToolAction.COMPRESS_PDF -> onOpenToolTab(ToolTab.SPLIT_COMPRESS, uriStr)
+                    DirectToolAction.ORGANIZE_PAGES -> onOpenToolSourceForEdit(uriStr, fileName, 0)
+                    DirectToolAction.WATERMARK_PDF,
+                    DirectToolAction.PAGE_NUMBERS_PDF -> onOpenToolSourceForEdit(uriStr, fileName, 1)
+                    DirectToolAction.SIGN_PDF -> onOpenToolSourceForEdit(uriStr, fileName, 2)
+                    DirectToolAction.REDACT_PDF -> onOpenToolSourceForEdit(uriStr, fileName, 4)
+                    DirectToolAction.FILL_FORMS_PDF -> onOpenToolSourceForEdit(uriStr, fileName, 5)
+                    DirectToolAction.PROTECT_PDF,
+                    DirectToolAction.UNLOCK_PDF -> onOpenToolSourceForEdit(uriStr, fileName, 7)
+                    DirectToolAction.EDIT_PDF -> onOpenToolSourceForEdit(uriStr, fileName, 8)
+                    DirectToolAction.CROP_PDF -> onOpenToolSourceForEdit(uriStr, fileName, 10)
+                    DirectToolAction.MAIL_MERGE -> onOpenToolSourceForEdit(uriStr, fileName, 6)
+                }
+            }
         )
     }
 

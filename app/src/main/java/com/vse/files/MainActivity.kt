@@ -192,6 +192,9 @@ class MainActivity : ComponentActivity() {
                                 onScanClick = launchSmartScanner,
                                 onOpenFileClick = { filePickerLauncher.launch(arrayOf("*/*")) },
                                 onOpenToolTab = { tab, uri -> viewModel.openTools(tab, uri) },
+                                onOpenToolSourceForEdit = { uriStr, fileName, editTab ->
+                                    viewModel.openUriForEdit(uriStr, fileName, editTab)
+                                },
                                 onBrowseFolderClick = {
                                     if (state.folderTreeUri != null && !state.showingFolderView) {
                                         viewModel.toggleFolderView(true)

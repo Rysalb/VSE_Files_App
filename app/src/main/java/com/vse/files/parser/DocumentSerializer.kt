@@ -53,18 +53,23 @@ object DocumentSerializer {
                         bodyXml.append("</w:p>")
                     }
                     is WordBlock.Paragraph -> {
-                        bodyXml.append("<w:p>")
-                        if (block.isBullet || block.listIndex != null || block.indentLevel > 0) {
-                            bodyXml.append("<w:pPr>")
-                            when {
-                                block.isBullet -> bodyXml.append("<w:numPr><w:ilvl w:val=\"${block.indentLevel.coerceIn(0, 6)}\"/><w:numId w:val=\"1\"/></w:numPr>")
-                                block.listIndex != null -> bodyXml.append("<w:numPr><w:ilvl w:val=\"${block.indentLevel.coerceIn(0, 6)}\"/><w:numId w:val=\"2\"/></w:numPr>")
-                                else -> bodyXml.append("<w:ind w:left=\"${block.indentLevel.coerceIn(0, 6) * 360}\"/>")
+                        if (block.pageBreakBefore && block.runs.isEmpty()) {
+                            bodyXml.append("<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>")
+                        } else {
+                            bodyXml.append("<w:p>")
+                            if (block.pageBreakBefore || block.isBullet || block.listIndex != null || block.indentLevel > 0) {
+                                bodyXml.append("<w:pPr>")
+                                if (block.pageBreakBefore) bodyXml.append("<w:pageBreakBefore/>")
+                                when {
+                                    block.isBullet -> bodyXml.append("<w:numPr><w:ilvl w:val=\"${block.indentLevel.coerceIn(0, 6)}\"/><w:numId w:val=\"1\"/></w:numPr>")
+                                    block.listIndex != null -> bodyXml.append("<w:numPr><w:ilvl w:val=\"${block.indentLevel.coerceIn(0, 6)}\"/><w:numId w:val=\"2\"/></w:numPr>")
+                                    block.indentLevel > 0 -> bodyXml.append("<w:ind w:left=\"${block.indentLevel.coerceIn(0, 6) * 360}\"/>")
+                                }
+                                bodyXml.append("</w:pPr>")
                             }
-                            bodyXml.append("</w:pPr>")
+                            appendWordRuns(bodyXml, block.runs, revCounter)
+                            bodyXml.append("</w:p>")
                         }
-                        appendWordRuns(bodyXml, block.runs, revCounter)
-                        bodyXml.append("</w:p>")
                     }
                     is WordBlock.Table -> {
                         bodyXml.append("<w:tbl>")

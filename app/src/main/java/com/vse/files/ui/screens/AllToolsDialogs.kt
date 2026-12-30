@@ -61,6 +61,103 @@ import com.vse.files.ui.theme.LocalVsePalette
 import com.vse.files.ui.theme.formatBadgeColor
 
 /**
+ * Generalized source file picker bottom sheet for All Tools (Convert, Organize, Edit, Sign, Security & Mail Merge).
+ * Filters Vault candidates to matching formats and resolves SAF display names cleanly via OpenableColumns.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ToolSourcePickerSheet(
+    title: String,
+    subtitle: String,
+    library: List<LibraryEntry>,
+    isId: Boolean,
+    deviceMimeTypes: Array<String>,
+    pickButtonLabelId: String,
+    pickButtonLabelEn: String,
+    formatFilter: (DetectedFormat) -> Boolean,
+    onDismiss: () -> Unit,
+    onPickedSource: (uriString: String, fileName: String) -> Unit
+) {
+    val p = LocalVsePalette.current
+    val ctx = LocalContext.current
+    val candidates = remember(library, formatFilter) {
+        library.filter { formatFilter(it.format) }
+    }
+    val devicePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val name = UniversalFileLoader.queryDisplayName(ctx, uri).ifBlank { "document" }
+            onDismiss()
+            onPickedSource(uri.toString(), name)
+        }
+    }
+
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = p.panel) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 8.dp)
+                .navigationBarsPadding(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(title, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = p.ink)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = p.mute)
+
+            Button(
+                onClick = { devicePicker.launch(deviceMimeTypes) },
+                colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth().height(44.dp)
+            ) {
+                Text(if (isId) pickButtonLabelId else pickButtonLabelEn, fontWeight = FontWeight.SemiBold)
+            }
+
+            if (candidates.isNotEmpty()) {
+                HorizontalDivider(color = p.border)
+                Text(
+                    if (isId) "Atau pilih dari Brankas:" else "Or choose from Vault:",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = p.mute
+                )
+                Column(
+                    modifier = Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    candidates.take(25).forEach { entry ->
+                        Surface(
+                            color = p.surfaceAlt,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, p.border),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    onDismiss()
+                                    onPickedSource(entry.uriString, entry.title)
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                FormatStampBadge(entry.format.label, formatBadgeColor(entry.format.category, p.isDark))
+                                Column(Modifier.weight(1f)) {
+                                    Text(entry.title, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(UniversalFileLoader.formatBytes(entry.sizeBytes), style = MaterialTheme.typography.labelSmall, color = p.mute)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+        }
+    }
+}
+
+/**
  * Clean source picker bottom sheet for OCR Extract Text & Searchable PDF tools.
  */
 @OptIn(ExperimentalMaterial3Api::class)

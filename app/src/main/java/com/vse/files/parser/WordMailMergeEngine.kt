@@ -211,7 +211,7 @@ object WordMailMergeEngine {
         val merged = ArrayList<WordBlock>()
         dataSet.rows.forEachIndexed { idx, row ->
             if (idx > 0) {
-                merged.add(WordBlock.Paragraph(listOf(TextRun("────────────────────", colorHex = "9CA3AF"))))
+                merged.add(WordBlock.Paragraph(runs = emptyList(), pageBreakBefore = true))
             }
             merged.addAll(applyRowToBlocks(templateBlocks, row))
         }

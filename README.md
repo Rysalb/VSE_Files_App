@@ -3,12 +3,12 @@
 **View · Scan · Edit. Studio dokumen offline ringan untuk Android.**  
 **View · Scan · Edit. Lightweight offline document studio for Android.**
 
-[![Version](https://img.shields.io/badge/version-1.3.1-B83222)](https://github.com/Rysalb/VSE_Files_App/releases/tag/v1.3.1)
+[![Version](https://img.shields.io/badge/version-1.3.2-B83222)](https://github.com/Rysalb/VSE_Files_App/releases/tag/v1.3.2)
 [![Platform](https://img.shields.io/badge/Android-8.0%2B%20(API%2026–35)-141518)](https://developer.android.com)
-[![APK](https://img.shields.io/badge/Release%20APK-9.19%20MB-2D6A4F)](https://github.com/Rysalb/VSE_Files_App/releases/tag/v1.3.1)
+[![APK](https://img.shields.io/badge/Release%20APK-9.19%20MB-2D6A4F)](https://github.com/Rysalb/VSE_Files_App/releases/tag/v1.3.2)
 [![Offline](https://img.shields.io/badge/processing-on--device-1D4ED8)](#privasi--izin)
 
-[Bahasa Indonesia](#bahasa-indonesia) · [English](#english) · [Download v1.3.1](https://github.com/Rysalb/VSE_Files_App/releases/tag/v1.3.1)
+[Bahasa Indonesia](#bahasa-indonesia) · [English](#english) · [Download v1.3.2](https://github.com/Rysalb/VSE_Files_App/releases/tag/v1.3.2)
 
 ---
 
@@ -80,23 +80,23 @@ Seluruh parser OOXML/OLE2/PDF, koreksi perspektif homografi, filter dokumen, eva
 | `JSON`, `XML`, `TXT` / Kode | `PDF`, `DOCX` |
 | Gambar (`PNG`/`JPG`/`WEBP`/dll.) | `PDF`, `DOCX` |
 
-### Unduh & Pasang (v1.3.1)
+### Unduh & Pasang (v1.3.2)
 
-1. Buka halaman [Releases v1.3.1](https://github.com/Rysalb/VSE_Files_App/releases/tag/v1.3.1).
-2. Unduh **`VSE-Files-v1.3.1-release.apk`** (`9.19 MB`, Android 8.0 / API 26 atau lebih baru).
+1. Buka halaman [Releases v1.3.2](https://github.com/Rysalb/VSE_Files_App/releases/tag/v1.3.2).
+2. Unduh **`VSE-Files-v1.3.2-release.apk`** (`9.19 MB`, Android 8.0 / API 26 atau lebih baru).
 3. Verifikasi checksum SHA-256 (opsional):
    ```powershell
-   Get-FileHash .\VSE-Files-v1.3.1-release.apk -Algorithm SHA256
+   Get-FileHash .\VSE-Files-v1.3.2-release.apk -Algorithm SHA256
    ```
    ```text
-   3E6A95BC15EAB8D7C48808138636EEF139436E7198CF2599309B2154729210A0
+   B7132B6FA593F72F01FBDB34F726990253C4520FDDBC1D323220A332FABACF89
    ```
 4. Pasang langsung di smartphone (izinkan *Install unknown apps* bila diminta), atau lewat ADB:
    ```bash
-   adb install -r VSE-Files-v1.3.1-release.apk
+   adb install -r VSE-Files-v1.3.2-release.apk
    ```
 
-> **Catatan tanda tangan:** Rilis v1.3.1 ditandatangani menggunakan sertifikat pengujian lokal (*sideload certificate*) agar dapat langsung dipasang tanpa perlu menandatangani ulang. Untuk publikasi Play Store, tanda tangani ulang dengan keystore rilis pribadi Anda.
+> **Catatan tanda tangan:** Rilis v1.3.2 ditandatangani menggunakan sertifikat pengujian lokal (*sideload certificate*) agar dapat langsung dipasang tanpa perlu menandatangani ulang. Untuk publikasi Play Store, tanda tangani ulang dengan keystore rilis pribadi Anda.
 
 ### Privasi & Izin
 
@@ -170,20 +170,20 @@ All OOXML/OLE2/PDF parsers, perspective homography math, image filters, spreadsh
 | `JSON`, `XML`, `TXT` / Code | `PDF`, `DOCX` |
 | Images (`PNG`/`JPG`/`WEBP`/etc.) | `PDF`, `DOCX` |
 
-### Download & Install (v1.3.1)
+### Download & Install (v1.3.2)
 
-1. Open [Releases v1.3.1](https://github.com/Rysalb/VSE_Files_App/releases/tag/v1.3.1).
-2. Download **`VSE-Files-v1.3.1-release.apk`** (`9.19 MB`, Android 8.0 / API 26+).
+1. Open [Releases v1.3.2](https://github.com/Rysalb/VSE_Files_App/releases/tag/v1.3.2).
+2. Download **`VSE-Files-v1.3.2-release.apk`** (`9.19 MB`, Android 8.0 / API 26+).
 3. Verify the SHA-256 checksum (optional):
    ```text
-   3E6A95BC15EAB8D7C48808138636EEF139436E7198CF2599309B2154729210A0
+   B7132B6FA593F72F01FBDB34F726990253C4520FDDBC1D323220A332FABACF89
    ```
 4. Install directly on your Android device (allow *Install unknown apps* if prompted), or via ADB:
    ```bash
-   adb install -r VSE-Files-v1.3.1-release.apk
+   adb install -r VSE-Files-v1.3.2-release.apk
    ```
 
-> **Signing note:** The `v1.3.1` release APK is signed with a local sideload certificate for direct installation. Re-sign with your own release keystore before distributing on Google Play.
+> **Signing note:** The `v1.3.2` release APK is signed with a local sideload certificate for direct installation. Re-sign with your own release keystore before distributing on Google Play.
 
 ### Build from Source
 
@@ -209,20 +209,20 @@ export ANDROID_HOME="$HOME/Android/Sdk"
 ```
 
 **Build outputs & verified test counts:**
-- Unit tests (`41` passed, `0` skipped, `0` failed): `app/build/test-results/testDebugUnitTest/` (`DesktopParityEngineTest`: 7, `DocumentToolsTest`: 8, `DomainPropertiesTest`: 3, `OfficeParserTest`: 17, `V130RegressionTest`: 6)
-- Signed R8 Release APK (`9.19 MB`): `VSE-Files-v1.3.1-release.apk` (attached to GitHub Release)
+- Unit tests (`43` passed, `0` skipped, `0` failed): `app/build/test-results/testDebugUnitTest/` (`DesktopParityEngineTest`: 7, `DocumentToolsTest`: 8, `DomainPropertiesTest`: 3, `OfficeParserTest`: 17, `V130RegressionTest`: 6, `V132RegressionTest`: 2)
+- Signed R8 Release APK (`9.19 MB`): `VSE-Files-v1.3.2-release.apk` (attached to GitHub Release)
 
 ### Project Structure
 
 ```text
 app/src/main/java/com/vse/files/
-  domain/      Pure Kotlin rules (ScanSessionReducer, QuadGeometry, ArchiveGuard, PdfToolsMath, PdfPageCoordMath, TrashRetentionRules, OcrTextRules, FileTypeClassifier, MiniXmlPull)
+  domain/      Pure Kotlin rules (ScanSessionReducer, QuadGeometry, ArchiveGuard, PdfToolsMath, PdfPageCoordMath, PdfOutlineRemapRules, TrashRetentionRules, OcrTextRules, FileTypeClassifier, MiniXmlPull)
   parser/      Pure Kotlin parsers & serializers (OoxmlParsers, Ole2LegacyExtractor, PdfObjectCodec, SpreadsheetEngine, DocumentSerializer, PdfTextExtractor, UniversalParsers, WordMailMergeEngine)
   scanner/     CameraX homography dewarp & tonal filters (ScanImageProcessor)
   converter/   Offline format conversion, OCR & PDF tools (PdfAndConvertEngine, PdfAdvancedEngine, OcrEngine)
   data/        Local Document Vault, atomic 30-day Recycle Bin, SAF bookmarks & settings repositories
   ui/          Jetpack Compose screens, custom VSE icons & adaptive logo, Paper/Obsidian themes, EN/ID strings
-app/src/test/  JVM unit tests (41 tests across parsers, v1.3.x regressions, desktop-parity engines, formulas, tools, and domain invariants)
+app/src/test/  JVM unit tests (43 tests across parsers, v1.3.x regressions, desktop-parity engines, formulas, tools, and domain invariants)
 docs/          Verified UI screenshots for README
 ```
 

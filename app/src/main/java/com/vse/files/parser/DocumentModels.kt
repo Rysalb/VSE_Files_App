@@ -43,7 +43,8 @@ sealed interface WordBlock {
         val runs: List<TextRun>,
         val isBullet: Boolean = false,
         val listIndex: Int? = null,
-        val indentLevel: Int = 0
+        val indentLevel: Int = 0,
+        val pageBreakBefore: Boolean = false
     ) : WordBlock
 
     data class Table(val rows: List<List<String>>) : WordBlock

@@ -21,11 +21,17 @@ import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
 import com.tom_roush.pdfbox.pdmodel.graphics.state.PDExtendedGraphicsState
 import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotationText
+import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.destination.PDPageFitDestination
+import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.outline.PDDocumentOutline
+import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOutlineItem
+import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOutlineNode
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDCheckBox
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDChoice
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDRadioButton
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDTextField
 import com.tom_roush.pdfbox.util.Matrix
+import com.vse.files.domain.OutlineNodeSpec
+import com.vse.files.domain.PdfOutlineRemapRules
 import com.vse.files.domain.PdfPageCoordMath
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -286,6 +292,7 @@ object PdfAdvancedEngine {
                                     }
                                 }
                             }
+                            copyDocumentOutline(srcDoc, dstDoc)
                             dstDoc.save(outputPdf)
                             total
                         }
@@ -675,6 +682,65 @@ object PdfAdvancedEngine {
                 total
             }
         }
+    }
+
+    /**
+     * Extracts and remaps document outline (Table of Contents) bookmarks from srcDoc onto dstDoc
+     * so TOC links survive page replacement during permanent redaction.
+     */
+    internal fun copyDocumentOutline(srcDoc: PDDocument, dstDoc: PDDocument): Int {
+        val srcRoot = srcDoc.documentCatalog?.documentOutline ?: return 0
+        val visited = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<PDOutlineNode, Boolean>())
+
+        fun readSpecs(node: PDOutlineNode, depth: Int): List<OutlineNodeSpec> {
+            if (depth > PdfOutlineRemapRules.DEFAULT_MAX_DEPTH) return emptyList()
+            val out = ArrayList<OutlineNodeSpec>()
+            var child = node.firstChild
+            var safety = 0
+            while (child != null && safety++ < PdfOutlineRemapRules.DEFAULT_MAX_NODES && visited.add(child)) {
+                val pageIdx = runCatching {
+                    val p = child.findDestinationPage(srcDoc)
+                    if (p != null) srcDoc.pages.indexOf(p) else -1
+                }.getOrDefault(-1)
+                val children = readSpecs(child, depth + 1)
+                if (pageIdx >= 0) {
+                    out.add(
+                        OutlineNodeSpec(
+                            title = child.title.orEmpty(),
+                            pageIndex = pageIdx,
+                            isOpen = runCatching { child.isNodeOpen }.getOrDefault(true),
+                            children = children
+                        )
+                    )
+                }
+                child = child.nextSibling
+            }
+            return out
+        }
+
+        val cleaned = PdfOutlineRemapRules.sanitizeOutlineTree(
+            readSpecs(srcRoot, 1),
+            totalPages = dstDoc.numberOfPages
+        )
+        if (cleaned.isEmpty()) return 0
+
+        val dstOutline = PDDocumentOutline()
+        fun attach(parent: PDOutlineNode, list: List<OutlineNodeSpec>) {
+            for (spec in list) {
+                val item = PDOutlineItem().apply {
+                    title = spec.title
+                    destination = PDPageFitDestination().apply { page = dstDoc.getPage(spec.pageIndex) }
+                }
+                parent.addLast(item)
+                if (spec.children.isNotEmpty()) {
+                    attach(item, spec.children)
+                    if (spec.isOpen) item.openNode() else item.closeNode()
+                }
+            }
+        }
+        attach(dstOutline, cleaned)
+        dstDoc.documentCatalog.documentOutline = dstOutline
+        return PdfOutlineRemapRules.countNodes(cleaned)
     }
 
     /**

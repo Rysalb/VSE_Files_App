@@ -89,6 +89,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            val readStoragePermLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.RequestPermission()
+            ) {
+                viewModel.refreshDeviceDocuments()
+            }
+
             val mlKitScannerLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.StartIntentSenderForResult()
             ) { activityResult ->
@@ -136,6 +142,17 @@ class MainActivity : ComponentActivity() {
                 } else {
                     viewModel.startNewScan()
                 }
+            }
+
+            val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+            androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+                val obs = androidx.lifecycle.LifecycleEventObserver { _, ev ->
+                    if (ev == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                        viewModel.refreshDeviceDocuments()
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(obs)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
             }
 
             LaunchedEffect(state.toastMessage) {
@@ -202,6 +219,14 @@ class MainActivity : ComponentActivity() {
                                         folderPickerLauncher.launch(null)
                                     }
                                 },
+                                onGrantAllDocsAccess = {
+                                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                                        com.vse.files.data.DeviceDocumentScanner.openAllFilesAccessSettings(this@MainActivity)
+                                    } else {
+                                        readStoragePermLauncher.launch(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+                                    }
+                                },
+                                onRefreshDeviceDocs = { viewModel.refreshDeviceDocuments() },
                                 onPickAnotherFolder = { folderPickerLauncher.launch(null) },
                                 onFolderFileClick = { file ->
                                     if (file.isDirectory) {
@@ -307,6 +332,19 @@ class MainActivity : ComponentActivity() {
                                 strings = strings,
                                 onBack = { viewModel.navigateBackInReader() },
                                 onShare = { uri, title -> viewModel.shareDocument(uri, title) },
+                                onRenameCurrentDoc = { uri, newTitle ->
+                                    val match = state.library.firstOrNull { it.uriString == uri }
+                                    if (match != null) {
+                                        viewModel.renameEntry(match.id, newTitle)
+                                    } else {
+                                        viewModel.showToast(
+                                            if (state.language == com.vse.files.data.AppLanguage.ID)
+                                                "File ini belum tersimpan di brankas sehingga tidak bisa diganti nama."
+                                            else
+                                                "This file is not in your vault yet and cannot be renamed here."
+                                        )
+                                    }
+                                },
                                 onSaveCopy = { fileName -> saveCopyLauncher.launch(fileName) },
                                 onOpenArchiveEntry = { archiveUri, path -> viewModel.openArchiveEntry(archiveUri, path) },
                                 onInspectHexFallback = { viewModel.switchCurrentDocToHexFallback() },

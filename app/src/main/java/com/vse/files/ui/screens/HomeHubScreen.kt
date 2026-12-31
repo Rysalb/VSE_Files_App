@@ -142,6 +142,8 @@ fun HomeHubScreen(
     onOpenToolTab: (ToolTab, String?) -> Unit,
     onOpenToolSourceForEdit: (uriString: String, fileName: String, initialEditTab: Int) -> Unit = { _, _, _ -> },
     onBrowseFolderClick: () -> Unit,
+    onGrantAllDocsAccess: () -> Unit = {},
+    onRefreshDeviceDocs: () -> Unit = {},
     onPickAnotherFolder: () -> Unit,
     onFolderFileClick: (DeviceFolderFile) -> Unit,
     onFolderUp: () -> Unit,
@@ -191,6 +193,7 @@ fun HomeHubScreen(
     var qrScannedValue by remember { mutableStateOf<String?>(null) }
     val ctx = androidx.compose.ui.platform.LocalContext.current
     var recentStarredOnly by rememberSaveable { mutableStateOf(false) }
+    var dismissAccessBanner by rememberSaveable { mutableStateOf(false) }
     var actionTarget by remember { mutableStateOf<LibraryEntry?>(null) }
     var renameTarget by remember { mutableStateOf<LibraryEntry?>(null) }
     var renameDraft by remember { mutableStateOf("") }
@@ -199,10 +202,13 @@ fun HomeHubScreen(
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var confirmDeleteSelected by remember { mutableStateOf(false) }
 
-    LaunchedEffect(state.library) {
-        val valid = state.library.map { it.id }.toSet()
+    val allDocs = remember(state.library, state.deviceDocs) { state.allDocuments }
+    val vaultSelectedIds = remember(selectedIds) { selectedIds.filter { !it.startsWith("dev_") }.toSet() }
+
+    LaunchedEffect(allDocs) {
+        val valid = allDocs.map { it.id }.toSet()
         selectedIds = selectedIds.intersect(valid)
-        if (selectedIds.isEmpty() && isSelectionMode && state.library.isEmpty()) isSelectionMode = false
+        if (selectedIds.isEmpty() && isSelectionMode && allDocs.isEmpty()) isSelectionMode = false
     }
 
     BackHandler(enabled = isSelectionMode || state.showingFolderView || activeNavTab != 0) {
@@ -213,10 +219,13 @@ fun HomeHubScreen(
         }
     }
 
-    // Filtered & sorted documents
-    val visibleEntries = remember(state.library, state.searchQuery, state.activeFilter, sortMode, activeNavTab, recentStarredOnly) {
+    // Filtered & sorted documents across BOTH Vault & auto-detected device storage
+    val sourceDocs = remember(state.library, allDocs, activeNavTab) {
+        if (activeNavTab == 1) state.library else allDocs
+    }
+    val visibleEntries = remember(sourceDocs, state.searchQuery, state.activeFilter, sortMode, activeNavTab, recentStarredOnly) {
         val q = state.searchQuery.trim().lowercase(Locale.ROOT)
-        val filtered = state.library.filter { entry ->
+        val filtered = sourceDocs.filter { entry ->
             val matchQ = q.isEmpty() || entry.title.lowercase(Locale.ROOT).contains(q)
             val matchTab = if (activeNavTab == 1) {
                 !recentStarredOnly || entry.isFavorite
@@ -509,6 +518,92 @@ fun HomeHubScreen(
                                 }
                             }
 
+                            // Auto-detect banner when All Files Access isn't granted yet + All Documents count header
+                            if (tab == 0 && !state.showingFolderView && !isSelectionMode) {
+                                if (!state.hasAllDocsPermission && !dismissAccessBanner) {
+                                    Surface(
+                                        color = p.panel,
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, p.accent.copy(alpha = 0.35f)),
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Icon(VseIcons.FolderOpen, null, tint = p.accentInk, modifier = Modifier.size(22.dp))
+                                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                Text(
+                                                    if (isId) "Deteksi semua dokumen di HP" else "Auto-detect device documents",
+                                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                                    color = p.ink
+                                                )
+                                                Text(
+                                                    if (isId) "Tampilkan PDF, Word, Excel & PPT langsung tanpa buka folder."
+                                                    else "Show PDF, Word, Excel & PPT right here without opening folders.",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = p.mute
+                                                )
+                                            }
+                                            Surface(
+                                                color = p.accent,
+                                                shape = RoundedCornerShape(8.dp),
+                                                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { onGrantAllDocsAccess() }
+                                            ) {
+                                                Text(
+                                                    if (isId) "Izinkan" else "Allow",
+                                                    color = p.onAccent,
+                                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
+                                                )
+                                            }
+                                            Icon(
+                                                VseIcons.Close,
+                                                contentDescription = strings.cancel,
+                                                tint = p.mute,
+                                                modifier = Modifier.size(18.dp).clickable { dismissAccessBanner = true }
+                                            )
+                                        }
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(
+                                            if (isId) "Semua Dokumen" else "All Documents",
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = p.ink
+                                        )
+                                        if (state.isScanningDeviceDocs) {
+                                            Text(if (isId) "memindai…" else "scanning…", style = MaterialTheme.typography.labelSmall, color = p.mute)
+                                        }
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(
+                                            if (isId) "Segarkan" else "Refresh",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = p.accentInk,
+                                            modifier = Modifier.clickable { onRefreshDeviceDocs() }
+                                        )
+                                        Surface(
+                                            color = p.accent.copy(alpha = 0.14f),
+                                            shape = RoundedCornerShape(10.dp)
+                                        ) {
+                                            Text(
+                                                text = "${visibleEntries.size}",
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"),
+                                                color = p.accentInk,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
                             // Content Body: Folder View or Vault List/Grid or Empty State
                             when {
                                 state.showingFolderView && tab == 0 -> {
@@ -559,7 +654,7 @@ fun HomeHubScreen(
                                                             if (file.isDirectory) {
                                                                 Icon(VseIcons.FolderOpen, null, tint = p.accentInk, modifier = Modifier.size(22.dp))
                                                             } else {
-                                                                FormatStampBadge(file.format.label, formatBadgeColor(file.format.category, p.isDark))
+                                                                FormatStampBadge(file.format.shortStamp, formatBadgeColor(file.format.category, p.isDark))
                                                             }
                                                             Column(Modifier.weight(1f)) {
                                                                 Text(file.name, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -626,7 +721,7 @@ fun HomeHubScreen(
                                             ) {
                                                 Text(
                                                     text = if (tab == 1) (if (isId) "DOKUMEN TERBARU" else "RECENT DOCUMENTS")
-                                                    else (if (isId) "BRANKAS DOKUMEN" else "DOCUMENT VAULT"),
+                                                    else (if (isId) "DAFTAR FILE" else "FILES"),
                                                     style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.8.sp, fontWeight = FontWeight.SemiBold),
                                                     color = p.mute
                                                 )
@@ -637,7 +732,9 @@ fun HomeHubScreen(
                                                         color = p.accentInk,
                                                         modifier = Modifier.clickable { onOpenFileClick() }
                                                     )
-                                                    Text("${visibleEntries.size}", style = MaterialTheme.typography.labelSmall, color = p.mute)
+                                                    if (tab == 1) {
+                                                        Text("${visibleEntries.size}", style = MaterialTheme.typography.labelSmall, color = p.mute)
+                                                    }
                                                 }
                                             }
                                         }
@@ -682,7 +779,7 @@ fun HomeHubScreen(
                     ) {
                         Button(
                             onClick = {
-                                val list = state.library.filter { it.id in selectedIds }
+                                val list = allDocs.filter { it.id in selectedIds }
                                 if (list.isNotEmpty()) onShareMultiple(list)
                             },
                             enabled = selectedIds.isNotEmpty(),
@@ -692,11 +789,11 @@ fun HomeHubScreen(
                         ) { Text(if (isId) "Bagikan (${selectedIds.size})" else "Share (${selectedIds.size})") }
                         Button(
                             onClick = { confirmDeleteSelected = true },
-                            enabled = selectedIds.isNotEmpty(),
+                            enabled = vaultSelectedIds.isNotEmpty(),
                             colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent),
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.weight(1f).height(44.dp)
-                        ) { Text(if (isId) "Hapus (${selectedIds.size})" else "Delete (${selectedIds.size})") }
+                        ) { Text(if (isId) "Hapus (${vaultSelectedIds.size})" else "Delete (${vaultSelectedIds.size})") }
                     }
                 }
             }
@@ -727,7 +824,7 @@ fun HomeHubScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    FormatStampBadge(entry.format.label, formatBadgeColor(entry.format.category, p.isDark))
+                    FormatStampBadge(entry.format.shortStamp, formatBadgeColor(entry.format.category, p.isDark))
                     Column(Modifier.weight(1f)) {
                         Text(entry.title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold), color = p.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(
@@ -738,17 +835,20 @@ fun HomeHubScreen(
                     }
                 }
                 HorizontalDivider(color = p.border)
+                val isDeviceOnly = entry.id.startsWith("dev_")
                 SheetActionRow(VseIcons.Rename, if (isId) "Buka & Edit" else "Open & Edit") {
                     actionTarget = null; onEntryClick(entry)
                 }
-                SheetActionRow(
-                    if (entry.isFavorite) VseIcons.StarFilled else VseIcons.StarOutline,
-                    if (entry.isFavorite) (if (isId) "Hapus dari Favorit" else "Remove Star") else (if (isId) "Tandai Favorit" else "Add to Starred")
-                ) {
-                    actionTarget = null; onToggleFavorite(entry.id)
-                }
-                SheetActionRow(VseIcons.Rename, if (isId) "Ubah Nama" else "Rename") {
-                    actionTarget = null; renameTarget = entry; renameDraft = entry.title
+                if (!isDeviceOnly) {
+                    SheetActionRow(
+                        if (entry.isFavorite) VseIcons.StarFilled else VseIcons.StarOutline,
+                        if (entry.isFavorite) (if (isId) "Hapus dari Favorit" else "Remove Star") else (if (isId) "Tandai Favorit" else "Add to Starred")
+                    ) {
+                        actionTarget = null; onToggleFavorite(entry.id)
+                    }
+                    SheetActionRow(VseIcons.Rename, if (isId) "Ubah Nama" else "Rename") {
+                        actionTarget = null; renameTarget = entry; renameDraft = entry.title
+                    }
                 }
                 SheetActionRow(VseIcons.SwapConvert, if (isId) "Konversi / Alat PDF" else "Convert / PDF Tools") {
                     actionTarget = null
@@ -758,8 +858,18 @@ fun HomeHubScreen(
                 SheetActionRow(VseIcons.Share, if (isId) "Bagikan" else "Share") {
                     actionTarget = null; onShareEntry(entry)
                 }
-                SheetActionRow(VseIcons.Delete, if (isId) "Hapus Dokumen" else "Delete", tint = p.accentInk) {
-                    actionTarget = null; deleteTarget = entry
+                if (!isDeviceOnly) {
+                    SheetActionRow(VseIcons.Delete, if (isId) "Hapus Dokumen" else "Delete", tint = p.accentInk) {
+                        actionTarget = null; deleteTarget = entry
+                    }
+                } else {
+                    Text(
+                        text = if (isId) "File penyimpanan perangkat. Buka sekali untuk menyimpan ke brankas agar bisa ditandai bintang, diganti nama, atau dipindah ke Sampah."
+                        else "Device storage file. Open once to save to your vault for starring, renaming, or moving to Trash.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = p.mute,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp)
+                    )
                 }
                 Spacer(Modifier.height(8.dp))
             }
@@ -838,10 +948,10 @@ fun HomeHubScreen(
         AlertDialog(
             onDismissRequest = { confirmDeleteSelected = false },
             containerColor = p.panel,
-            title = { Text(strings.deleteSelectedTitle(selectedIds.size), color = p.ink) },
+            title = { Text(strings.deleteSelectedTitle(vaultSelectedIds.size), color = p.ink) },
             confirmButton = {
                 TextButton(onClick = {
-                    onDeleteMultiple(selectedIds)
+                    if (vaultSelectedIds.isNotEmpty()) onDeleteMultiple(vaultSelectedIds)
                     selectedIds = emptySet()
                     isSelectionMode = false
                     confirmDeleteSelected = false
@@ -1397,7 +1507,7 @@ private fun HubDocumentRowCard(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier.size(44.dp, 54.dp).clip(RoundedCornerShape(6.dp)).background(p.surfaceAlt)
                 ) {
-                    FormatStampBadge(entry.format.label, formatBadgeColor(entry.format.category, p.isDark))
+                    FormatStampBadge(entry.format.shortStamp, formatBadgeColor(entry.format.category, p.isDark))
                 }
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -1429,13 +1539,15 @@ private fun HubDocumentRowCard(
                     if (isSelected) Icon(VseIcons.Check, null, tint = p.onAccent, modifier = Modifier.size(14.dp))
                 }
             } else {
-                IconButton(onClick = onToggleFavorite, modifier = Modifier.size(34.dp)) {
-                    Icon(
-                        if (entry.isFavorite) VseIcons.StarFilled else VseIcons.StarOutline,
-                        null,
-                        tint = if (entry.isFavorite) p.accentInk else p.mute,
-                        modifier = Modifier.size(17.dp)
-                    )
+                if (!entry.id.startsWith("dev_")) {
+                    IconButton(onClick = onToggleFavorite, modifier = Modifier.size(34.dp)) {
+                        Icon(
+                            if (entry.isFavorite) VseIcons.StarFilled else VseIcons.StarOutline,
+                            null,
+                            tint = if (entry.isFavorite) p.accentInk else p.mute,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
                 }
                 IconButton(onClick = onMoreClick, modifier = Modifier.size(34.dp)) {
                     Icon(VseIcons.MoreDots, null, tint = p.mute, modifier = Modifier.size(18.dp))
@@ -1480,7 +1592,7 @@ private fun HubDocumentGridCard(
                 if (thumb != null) {
                     Image(bitmap = thumb!!.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                 } else {
-                    FormatStampBadge(entry.format.label, formatBadgeColor(entry.format.category, p.isDark))
+                    FormatStampBadge(entry.format.shortStamp, formatBadgeColor(entry.format.category, p.isDark))
                 }
                 if (selectionMode) {
                     Box(

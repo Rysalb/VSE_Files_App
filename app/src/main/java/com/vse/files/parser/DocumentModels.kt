@@ -147,7 +147,9 @@ sealed interface SlideElement {
         override val normH: Float,
         val rows: List<List<String>>,
         val fontSizePt: Float = 11f,
-        val headerFillHex: String? = null
+        val headerFillHex: String? = null,
+        val colWidths: List<Float> = emptyList(),
+        val cellFills: List<List<String?>> = emptyList()
     ) : SlideElement
 }
 

@@ -172,8 +172,19 @@ fun PdfEditorView(
         onDirtyChange(true)
     }
 
-    var activeTab by remember(doc.meta.sourceUri, initialTab) { mutableIntStateOf(initialTab) } // 0=Pages, 1=Stamp, 2=Sign, 3=Overlay, 4=Redact, 5=Forms, 6=Notes, 7=Lock, 8=Draw/Highlight, 9=Shapes/Media, 10=Crop
-    var showMoreToolsSheet by remember { mutableStateOf(false) }
+    var activeTab by remember(doc.meta.sourceUri, initialTab) { mutableIntStateOf(initialTab) } // 0=Pages, 1=Stamp, 2=Sign, 3=EditText, 4=Redact, 5=Forms, 6=Notes, 7=Lock, 8=Draw/Highlight, 9=Shapes/Media, 10=Crop, 11=AddText
+    var selectedCategory by remember(doc.meta.sourceUri, initialTab) {
+        mutableIntStateOf(
+            when (initialTab) {
+                3, 11 -> 0
+                8, 4, 6, 1, 9 -> 1
+                2 -> 2
+                5, 7 -> 3
+                else -> 4
+            }
+        )
+    }
+    val sharedOverlays = remember(doc.meta.sourceUri) { mutableStateListOf<PdfTextOverlayBox>() }
     var addPageNumbers by remember { mutableStateOf(false) }
 
     // Stamp / Watermark state
@@ -231,7 +242,8 @@ fun PdfEditorView(
                 ) {
                     val toolTitle = when (activeTab) {
                         8 -> if (isId) "Coret & Stabilo" else "Draw & Highlight"
-                        3 -> if (isId) "Kotak Teks" else "Text Overlay"
+                        3 -> if (isId) "Edit Teks" else "Edit Text"
+                        11 -> if (isId) "Tambah Teks Presisi" else "Add Text"
                         1 -> strings.pdfTabAnnotate
                         2 -> strings.pdfTabSign
                         4 -> if (isId) "Redaksi Permanen" else "Permanent Redact"
@@ -284,20 +296,27 @@ fun PdfEditorView(
                             Text("↷", color = if (redoStack.isNotEmpty()) p.ink else p.mute.copy(alpha = 0.35f), fontSize = 18.sp)
                         }
                     }
-                    Button(
-                        onClick = {
-                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                            onDirtyChange(false)
-                            onSavePdfOps(ops.toList(), addPageNumbers)
-                        },
-                        shape = RoundedCornerShape(8.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent),
-                        contentPadding = PaddingValues(horizontal = 12.dp),
-                        modifier = Modifier.heightIn(min = 40.dp)
-                    ) {
-                        Icon(VseIcons.Check, null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(strings.applyPdfEdits, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                    val showHeaderSave = activeTab in listOf(0, 1, 2) || (activeTab in listOf(3, 11) && sharedOverlays.isNotEmpty())
+                    if (showHeaderSave) {
+                        Button(
+                            onClick = {
+                                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                onDirtyChange(false)
+                                if (activeTab in listOf(3, 11) && sharedOverlays.isNotEmpty()) {
+                                    onApplyOverlays(sharedOverlays.toList())
+                                } else {
+                                    onSavePdfOps(ops.toList(), addPageNumbers)
+                                }
+                            },
+                            shape = RoundedCornerShape(8.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent),
+                            contentPadding = PaddingValues(horizontal = 12.dp),
+                            modifier = Modifier.heightIn(min = 40.dp)
+                        ) {
+                            Icon(VseIcons.Check, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(strings.applyPdfEdits, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        }
                     }
                 }
             }
@@ -659,7 +678,7 @@ fun PdfEditorView(
                                 shape = RoundedCornerShape(6.dp),
                                 modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable { sigTargetPageIdx = pIdx }
                             ) {
-                                Text("Hal ${pIdx + 1}", style = MaterialTheme.typography.labelMedium, color = if (sel) p.bg else p.ink, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+                                Text("${if (isId) "Hal" else "Page"} ${pIdx + 1}", style = MaterialTheme.typography.labelMedium, color = if (sel) p.bg else p.ink, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
                             }
                         }
                     }
@@ -697,12 +716,18 @@ fun PdfEditorView(
                     }
                 }
             }
-            3 -> {
+            3, 11 -> {
                 PdfOverlayPanel(
                     pdfFilePath = doc.localFilePath,
                     pageCount = doc.pageCount,
                     isId = isId,
-                    onApplyOverlays = onApplyOverlays
+                    defaultAddMode = activeTab == 11,
+                    sharedOverlays = sharedOverlays,
+                    onDirtyChange = onDirtyChange,
+                    onApplyOverlays = { list ->
+                        onDirtyChange(false)
+                        onApplyOverlays(list)
+                    }
                 )
             }
             4 -> {
@@ -764,86 +789,97 @@ fun PdfEditorView(
         }
         }
 
-        // Sleek Mobile Bottom Tool Bar (Draw, Text, Stamp, Sign, Pages, More)
+        // Complete 5-Category PDF Editor Bar (Edit | Annotate | Sign | Fill out | Pages) + Sub-Tool Strip (Image 5)
+        val curCategory = selectedCategory
+        val subTools = when (curCategory) {
+            0 -> listOf(
+                Triple(3, VseIcons.PenDraw, if (isId) "Edit teks" else "Edit text"),
+                Triple(11, com.vse.files.ui.components.ToolIcons.PdfToText, if (isId) "Tambah teks" else "Add text"),
+                Triple(9, com.vse.files.ui.components.ToolIcons.ImageToPdf, if (isId) "Gambar/Tgl" else "Image/Date")
+            )
+            1 -> listOf(
+                Triple(8, VseIcons.Highlighter, if (isId) "Coret" else "Draw"),
+                Triple(9, com.vse.files.ui.components.ToolIcons.CropFrame, if (isId) "Bentuk" else "Shapes"),
+                Triple(4, com.vse.files.ui.components.ToolIcons.RedactBar, if (isId) "Redaksi" else "Redact"),
+                Triple(6, VseIcons.FileDoc, if (isId) "Catatan" else "Notes"),
+                Triple(1, com.vse.files.ui.components.ToolIcons.WatermarkStamp, if (isId) "Stempel" else "Stamp")
+            )
+            2 -> emptyList()
+            3 -> listOf(
+                Triple(5, com.vse.files.ui.components.ToolIcons.FormCheck, if (isId) "Formulir" else "AcroForm"),
+                Triple(7, VseIcons.Lock, if (isId) "Kunci" else "Lock/Unlock")
+            )
+            else -> listOf(
+                Triple(0, VseIcons.GridTools, if (isId) "Atur Hal" else "Organize"),
+                Triple(10, com.vse.files.ui.components.ToolIcons.CropFrame, if (isId) "Potong" else "Crop")
+            )
+        }
+
         Surface(color = p.panel, shadowElevation = 4.dp) {
             Column(modifier = Modifier.fillMaxWidth()) {
+                if (subTools.isNotEmpty()) {
+                    HorizontalDivider(color = p.border)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(p.surfaceAlt.copy(alpha = 0.65f))
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        subTools.forEach { (idx, ico, lbl) ->
+                            val selected = activeTab == idx
+                            Surface(
+                                color = if (selected) p.ink else p.panel,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, if (selected) p.ink else p.border),
+                                modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { activeTab = idx }
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                                ) {
+                                    Icon(ico, contentDescription = null, tint = if (selected) p.bg else p.ink, modifier = Modifier.size(15.dp))
+                                    Text(lbl, fontSize = 11.5.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium, color = if (selected) p.bg else p.ink, maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                }
                 HorizontalDivider(color = p.border)
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.SpaceAround,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val primaryTabs = listOf(
-                        Triple(8, VseIcons.Highlighter, if (isId) "Coret" else "Draw"),
-                        Triple(3, VseIcons.Rename, if (isId) "Teks" else "Text"),
-                        Triple(1, VseIcons.FileDoc, if (isId) "Stempel" else "Stamp"),
-                        Triple(2, VseIcons.PenDraw, if (isId) "Tanda" else "Sign"),
-                        Triple(0, VseIcons.GridTools, if (isId) "Hal" else "Pages")
+                    val categories = listOf(
+                        Triple(0, 3, (if (isId) "Edit" else "Edit") to VseIcons.PenDraw),
+                        Triple(1, 8, (if (isId) "Anotasi" else "Annotate") to VseIcons.Highlighter),
+                        Triple(2, 2, (if (isId) "Tanda" else "Sign") to com.vse.files.ui.components.ToolIcons.SignNib),
+                        Triple(3, 5, (if (isId) "Isi Form" else "Fill out") to com.vse.files.ui.components.ToolIcons.FormCheck),
+                        Triple(4, 0, (if (isId) "Halaman" else "Pages") to VseIcons.GridTools)
                     )
-                    primaryTabs.forEach { (idx, ico, lbl) ->
-                        val active = activeTab == idx
+                    categories.forEach { (catIdx, defaultTab, labelIcon) ->
+                        val active = curCategory == catIdx
                         val tint = if (active) p.accentInk else p.mute
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { activeTab = idx }
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (active) p.accent.copy(alpha = 0.1f) else Color.Transparent)
+                                .clickable {
+                                    selectedCategory = catIdx
+                                    activeTab = defaultTab
+                                }
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
                         ) {
-                            Icon(ico, contentDescription = lbl, tint = tint, modifier = Modifier.size(20.dp))
-                            Text(lbl, fontSize = 10.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium, color = tint, maxLines = 1)
-                        }
-                    }
-                    val moreActive = activeTab in listOf(4, 5, 6, 7, 9, 10)
-                    val moreTint = if (moreActive) p.accentInk else p.mute
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { showMoreToolsSheet = true }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        Icon(VseIcons.MoreDots, contentDescription = "More", tint = moreTint, modifier = Modifier.size(20.dp))
-                        Text(if (isId) "Lainnya" else "More", fontSize = 10.sp, fontWeight = if (moreActive) FontWeight.Bold else FontWeight.Medium, color = moreTint, maxLines = 1)
-                    }
-                }
-            }
-        }
-    }
-
-    if (showMoreToolsSheet) {
-        ModalBottomSheet(onDismissRequest = { showMoreToolsSheet = false }, containerColor = p.panel) {
-            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    if (isId) "Alat PDF Lanjutan" else "Advanced PDF Tools",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = p.ink
-                )
-                Spacer(Modifier.height(4.dp))
-                listOf(
-                    Triple(4, if (isId) "Redaksi Permanen" else "Permanent Redaction", if (isId) "Hapus teks sensitif secara permanen (flatten)" else "Permanently destroy sensitive text (flatten)"),
-                    Triple(5, if (isId) "Formulir AcroForm" else "Interactive AcroForm", if (isId) "Isi kolom teks, centang & pilihan PDF" else "Fill PDF text, checkbox & choice fields"),
-                    Triple(6, if (isId) "Komentar Berutas" else "Threaded Comments", if (isId) "Catatan & balasan /IRT per halaman" else "Sticky notes & /IRT replies per page"),
-                    Triple(7, if (isId) "Kunci & Dekripsi (AES-128)" else "Password Lock / Unlock", if (isId) "Lindungi atau hapus password PDF" else "Encrypt or remove PDF password"),
-                    Triple(9, if (isId) "Bentuk, Tanggal & Gambar" else "Shapes, Date & Image", if (isId) "Kotak, lingkaran, panah, garis bawah, tanggal & foto" else "Rect, circle, arrow, underline/strike, date & image"),
-                    Triple(10, if (isId) "Potong Margin (Crop PDF)" else "Crop PDF Margins", if (isId) "Potong ukuran halaman PDF secara lossless" else "Lossless vector CropBox margin trimmer")
-                ).forEach { (idx, title, subtitle) ->
-                    Surface(
-                        color = if (activeTab == idx) p.accent.copy(alpha = 0.1f) else p.surfaceAlt,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, if (activeTab == idx) p.accent else p.border),
-                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable {
-                            activeTab = idx
-                            showMoreToolsSheet = false
-                        }
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
-                            Text(title, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = p.ink)
-                            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = p.mute)
+                            Icon(labelIcon.second, contentDescription = labelIcon.first, tint = tint, modifier = Modifier.size(20.dp))
+                            Text(labelIcon.first, fontSize = 10.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium, color = tint, maxLines = 1)
                         }
                     }
                 }
-                Spacer(Modifier.height(16.dp))
             }
         }
     }

@@ -1402,9 +1402,15 @@ object OoxmlParsers {
 
         // Table state
         val tblRows = ArrayList<List<String>>()
+        val tblCellFills = ArrayList<List<String?>>()
+        val tblGridCols = ArrayList<Float>()
         var tblCurRow = ArrayList<String>()
+        var tblCurRowFills = ArrayList<String?>()
+        var curCellFill: String? = null
         var inTblRow = false
         var inTblCell = false
+        var inTcPr = false
+        var inTblBorder = false
         val tblCellBuf = StringBuilder()
         var tblFontPt = 11f
         var tblHeaderFill: String? = null
@@ -1419,6 +1425,10 @@ object OoxmlParsers {
                 "run" -> runColor = finalHex
                 "pDefRun" -> pDefColorHex = finalHex
                 "shapeDefRun" -> if (shapeDefColorHex == null) shapeDefColorHex = finalHex
+                "tblCell" -> {
+                    curCellFill = finalHex
+                    if (tblRows.isEmpty() && tblHeaderFill == null) tblHeaderFill = finalHex
+                }
                 "tblHeader" -> if (tblHeaderFill == null) tblHeaderFill = finalHex
             }
             activeColorHex = null
@@ -1520,17 +1530,28 @@ object OoxmlParsers {
                     "tbl" -> if (inGraphicFrame && !tok.isSelfClosing) {
                         inTable = true
                         tblRows.clear()
+                        tblCellFills.clear()
+                        tblGridCols.clear()
                         tblFontPt = 11f
                         tblHeaderFill = null
+                    }
+                    "gridCol" -> if (inTable) {
+                        val wVal = tok.attributes["w"]?.toFloatOrNull()?.coerceAtLeast(0f) ?: 0f
+                        tblGridCols.add(wVal)
                     }
                     "tr" -> if (inTable && !tok.isSelfClosing) {
                         inTblRow = true
                         tblCurRow = ArrayList()
+                        tblCurRowFills = ArrayList()
                     }
                     "tc" -> if (inTblRow && !tok.isSelfClosing) {
                         inTblCell = true
+                        curCellFill = null
+                        inTcPr = false
                         tblCellBuf.clear()
                     }
+                    "tcPr" -> if (inTblCell && !tok.isSelfClosing) inTcPr = true
+                    "lnL", "lnR", "lnT", "lnB", "lnTlToBr", "lnBlToTr" -> if (inTcPr && !tok.isSelfClosing) inTblBorder = true
                     "ph" -> if (inSp) {
                         phType = tok.attributes["type"]
                         phIdx = tok.attributes["idx"]
@@ -1633,7 +1654,7 @@ object OoxmlParsers {
                                         if (inGradFill) gradFillFirstStopCaptured = true
                                         "bg"
                                     }
-                                    inTable && inTblRow && tblRows.isEmpty() && inSolidFill -> "tblHeader"
+                                    inTable && inTblCell && inTcPr && !inTblBorder && inSolidFill -> "tblCell"
                                     inRun && inSolidFill -> "run"
                                     inDefRPr && inParagraph && inSolidFill -> "pDefRun"
                                     inDefRPr && inLstStyle && inSolidFill -> "shapeDefRun"
@@ -1795,17 +1816,30 @@ object OoxmlParsers {
                     "grpSp" -> if (grpStack.isNotEmpty()) grpStack.removeLast()
                     "spPr" -> { inSpPr = false; inLn = false; inXfrm = false }
                     "t" -> inText = false
+                    "lnL", "lnR", "lnT", "lnB", "lnTlToBr", "lnBlToTr" -> inTblBorder = false
+                    "tcPr" -> { inTcPr = false; inTblBorder = false }
                     "tc" -> if (inTblCell) {
                         tblCurRow.add(tblCellBuf.toString().trim())
+                        tblCurRowFills.add(curCellFill)
                         inTblCell = false
+                        inTcPr = false
+                        inTblBorder = false
                     }
                     "tr" -> if (inTblRow) {
-                        if (tblCurRow.isNotEmpty()) tblRows.add(tblCurRow.toList())
+                        if (tblCurRow.isNotEmpty()) {
+                            tblRows.add(tblCurRow.toList())
+                            tblCellFills.add(tblCurRowFills.toList())
+                        }
                         inTblRow = false
                     }
                     "tbl" -> if (inTable) {
                         val box = resolveShapeBox()
                         if (box != null && tblRows.isNotEmpty() && (!isLayer || collectDecorative)) {
+                            val effCols = tblGridCols.map { w -> if (w > 0f) w else 1f }
+                            val totalW = effCols.sum().takeIf { it > 0f }
+                            val normCols = if (totalW != null && effCols.isNotEmpty()) {
+                                effCols.map { (it / totalW).coerceAtLeast(0.02f) }
+                            } else emptyList()
                             elements.add(
                                 SlideElement.Table(
                                     normX = box.x,
@@ -1814,7 +1848,9 @@ object OoxmlParsers {
                                     normH = box.h,
                                     rows = tblRows.toList(),
                                     fontSizePt = tblFontPt,
-                                    headerFillHex = tblHeaderFill
+                                    headerFillHex = tblHeaderFill,
+                                    colWidths = normCols,
+                                    cellFills = tblCellFills.toList()
                                 )
                             )
                         }

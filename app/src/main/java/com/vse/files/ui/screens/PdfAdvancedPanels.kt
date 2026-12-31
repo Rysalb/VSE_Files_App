@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -40,6 +41,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -49,6 +51,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -71,6 +74,8 @@ import com.vse.files.converter.PdfFormFieldInfo
 import com.vse.files.converter.PdfFormFieldKind
 import com.vse.files.converter.PdfRedactionBox
 import com.vse.files.converter.PdfTextOverlayBox
+import com.vse.files.domain.NormTextRect
+import com.vse.files.domain.TextSnapRules
 import com.vse.files.ui.components.VseIcons
 import com.vse.files.ui.theme.LocalVsePalette
 import kotlinx.coroutines.Dispatchers
@@ -135,10 +140,20 @@ fun PdfRedactPanel(
 
     LaunchedEffect(pdfFilePath, pageIdx) {
         loading = true
-        previewBmp = withContext(Dispatchers.IO) {
+        val prev = previewBmp
+        val next = withContext(Dispatchers.IO) {
             PdfAdvancedEngine.renderPagePreview(File(pdfFilePath), pageIdx, 960)
         }
+        previewBmp = next
+        if (prev != null && prev != next && !prev.isRecycled) prev.recycle()
         loading = false
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            val b = previewBmp
+            previewBmp = null
+            if (b != null && !b.isRecycled) b.recycle()
+        }
     }
 
     val pageBoxes = boxes.filter { it.pageIndex == pageIdx }
@@ -185,7 +200,7 @@ fun PdfRedactPanel(
                     boxes.add(b)
                     selectedBoxId = b.id
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = palette.ink, contentColor = Color.White),
+                colors = ButtonDefaults.buttonColors(containerColor = palette.ink, contentColor = palette.bg),
                 shape = RoundedCornerShape(8.dp),
                 modifier = Modifier.height(36.dp)
             ) { Text(if (isId) "+ Kotak Hitam" else "+ Redact Box", fontSize = 12.sp) }
@@ -273,7 +288,7 @@ fun PdfRedactPanel(
                     onClick = { boxes.removeAt(selIdx); selectedBoxId = null },
                     modifier = Modifier.height(32.dp),
                     border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.5f))
-                ) { Text(if (isId) "Hapus" else "Del", fontSize = 11.sp, color = palette.accent) }
+                ) { Text(if (isId) "Hapus" else "Del", fontSize = 11.sp, color = palette.accentInk) }
             }
         }
 
@@ -312,6 +327,9 @@ fun PdfOverlayPanel(
     pdfFilePath: String,
     pageCount: Int,
     isId: Boolean,
+    defaultAddMode: Boolean = false,
+    sharedOverlays: SnapshotStateList<PdfTextOverlayBox>? = null,
+    onDirtyChange: (Boolean) -> Unit = {},
     onApplyOverlays: (List<PdfTextOverlayBox>) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -319,129 +337,268 @@ fun PdfOverlayPanel(
     var pageIdx by remember { mutableIntStateOf(0) }
     var previewBmp by remember { mutableStateOf<Bitmap?>(null) }
     var loading by remember { mutableStateOf(false) }
-    val overlays = remember { mutableStateListOf<PdfTextOverlayBox>() }
+    val localOverlays = remember { mutableStateListOf<PdfTextOverlayBox>() }
+    val overlays = sharedOverlays ?: localOverlays
     var selectedId by remember { mutableStateOf<String?>(null) }
+    var previewZoom by remember { mutableFloatStateOf(1f) }
+    var snapEnabled by remember { mutableStateOf(true) }
+    var activeSnapX by remember { mutableStateOf(false) }
+    var activeSnapY by remember { mutableStateOf(false) }
+    var activeSnapLeft by remember { mutableStateOf(false) }
+    var activeSnapRight by remember { mutableStateOf(false) }
 
     LaunchedEffect(pdfFilePath, pageIdx) {
         loading = true
-        previewBmp = withContext(Dispatchers.IO) {
-            PdfAdvancedEngine.renderPagePreview(File(pdfFilePath), pageIdx, 960)
+        val prev = previewBmp
+        val next = withContext(Dispatchers.IO) {
+            PdfAdvancedEngine.renderPagePreview(File(pdfFilePath), pageIdx, 1080)
         }
+        previewBmp = next
+        if (prev != null && prev != next && !prev.isRecycled) prev.recycle()
         loading = false
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            val b = previewBmp
+            previewBmp = null
+            if (b != null && !b.isRecycled) b.recycle()
+        }
     }
 
     val pageOverlays = overlays.filter { it.pageIndex == pageIdx }
     val selIdx = overlays.indexOfFirst { it.id == selectedId }
 
+    fun updateSelRect(transform: (NormTextRect) -> NormTextRect) {
+        if (selIdx < 0) return
+        val cur = overlays[selIdx]
+        val next = transform(NormTextRect(cur.normX, cur.normY, cur.normW, cur.normH))
+        overlays[selIdx] = cur.copy(normX = next.x, normY = next.y, normW = next.w, normH = next.h)
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text(
-            text = if (isId)
-                "Geser kotak ke posisi teks yang ingin ditimpa, lalu isi teks pengganti & warna latar penutup."
-            else
-                "Drag the box over any area to cover its background and write new vector text at exact coordinates.",
-            style = MaterialTheme.typography.bodySmall,
-            color = palette.mute
-        )
-
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             CompactPageSelector(pageIdx, pageCount.coerceAtLeast(1), isId) { pageIdx = it }
-            Button(
-                onClick = {
-                    val o = PdfTextOverlayBox(
-                        pageIndex = pageIdx,
-                        normX = 0.14f,
-                        normY = 0.2f + (pageOverlays.size % 4) * 0.1f,
-                        normW = 0.48f,
-                        normH = 0.08f,
-                        text = if (isId) "Teks Baru" else "New Text"
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    color = if (snapEnabled) palette.ink else palette.surfaceAlt,
+                    shape = RoundedCornerShape(7.dp),
+                    modifier = Modifier.clip(RoundedCornerShape(7.dp)).clickable { snapEnabled = !snapEnabled }
+                ) {
+                    Text(
+                        text = if (snapEnabled) (if (isId) "Snap Aktif" else "Snap ON") else (if (isId) "Snap Mati" else "Snap OFF"),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = if (snapEnabled) palette.bg else palette.ink,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
                     )
-                    overlays.add(o)
-                    selectedId = o.id
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = palette.ink, contentColor = Color.White),
-                shape = RoundedCornerShape(8.dp),
-                modifier = Modifier.height(36.dp)
-            ) { Text(if (isId) "+ Kotak Teks" else "+ Text Box", fontSize = 12.sp) }
+                }
+                Button(
+                    onClick = {
+                        val o = PdfTextOverlayBox(
+                            pageIndex = pageIdx,
+                            normX = 0.22f,
+                            normY = (0.18f + (pageOverlays.size % 5) * 0.1f).coerceAtMost(0.8f),
+                            normW = if (defaultAddMode) 0.42f else 0.48f,
+                            normH = if (defaultAddMode) 0.065f else 0.08f,
+                            text = if (isId) "Teks Baru" else "New Text",
+                            coverBgHex = if (defaultAddMode) "" else "FFFFFF"
+                        )
+                        overlays.add(o)
+                        selectedId = o.id
+                        onDirtyChange(true)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = palette.ink, contentColor = palette.bg),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.height(34.dp)
+                ) {
+                    Text(
+                        if (defaultAddMode) (if (isId) "+ Tambah Teks" else "+ Add Text") else (if (isId) "+ Kotak Teks" else "+ Text Box"),
+                        fontSize = 11.5.sp
+                    )
+                }
+            }
+        }
+
+        // Preview zoom toggle row
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = if (isId) "Geser teks • sudut kanan-bawah untuk ubah lebar • tombol panah untuk presisi"
+                else "Drag text • bottom-right handle to resize • D-pad to nudge finely",
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.mute,
+                modifier = Modifier.weight(1f),
+                maxLines = 2
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf(1f to "1×", 1.5f to "1.5×", 2f to "2×").forEach { (z, lbl) ->
+                    Surface(
+                        color = if (previewZoom == z) palette.accent else palette.surfaceAlt,
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable { previewZoom = z }
+                    ) {
+                        Text(lbl, fontSize = 10.5.sp, color = if (previewZoom == z) Color.White else palette.ink, modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp))
+                    }
+                }
+            }
         }
 
         val ratio = previewBmp?.let { it.width.toFloat() / it.height.coerceAtLeast(1).toFloat() } ?: 0.71f
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(ratio.coerceIn(0.55f, 1.8f))
-                .clip(RoundedCornerShape(10.dp))
-                .border(1.dp, palette.border, RoundedCornerShape(10.dp))
-                .background(Color.White)
-        ) {
-            val density = LocalDensity.current
-            val cwPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
-            val chPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
-
-            if (loading) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(strokeWidth = 2.dp, color = palette.accent, modifier = Modifier.size(28.dp))
-                }
-            } else previewBmp?.let { bmp ->
-                Image(
-                    bitmap = bmp.asImageBitmap(),
-                    contentDescription = "PDF overlay preview",
-                    contentScale = ContentScale.FillBounds,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-
-            pageOverlays.forEach { box ->
-                val isSelected = box.id == selectedId
-                val bg = if (box.coverBgHex.isNotBlank()) Color.White.copy(alpha = 0.96f) else Color.Transparent
-                val fg = OVERLAY_INK_COLORS.firstOrNull { it.first == box.colorHex }?.second ?: Color(0xFF141518)
-                Box(
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val baseWidthDp = maxWidth
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(if (previewZoom > 1.05f) Modifier.horizontalScroll(rememberScrollState()) else Modifier)
+            ) {
+                BoxWithConstraints(
                     modifier = Modifier
-                        .offset {
-                            IntOffset((box.normX * cwPx).roundToInt(), (box.normY * chPx).roundToInt())
-                        }
-                        .size(
-                            width = with(density) { (box.normW * cwPx).toDp() },
-                            height = with(density) { (box.normH * chPx).toDp() }
-                        )
-                        .background(bg)
-                        .border(if (isSelected) 2.dp else 1.dp, if (isSelected) palette.accent else Color(0xFF3B82F6))
-                        .clickable { selectedId = box.id }
-                        .pointerInput(box.id, cwPx, chPx) {
-                            detectDragGestures { change, drag ->
-                                change.consume()
-                                val i = overlays.indexOfFirst { it.id == box.id }
-                                if (i >= 0) {
-                                    val cur = overlays[i]
-                                    overlays[i] = cur.copy(
-                                        normX = (cur.normX + drag.x / cwPx).coerceIn(0f, (1f - cur.normW).coerceAtLeast(0f)),
-                                        normY = (cur.normY + drag.y / chPx).coerceIn(0f, (1f - cur.normH).coerceAtLeast(0f))
-                                    )
-                                }
-                            }
-                        }
-                        .padding(horizontal = 4.dp, vertical = 2.dp),
-                    contentAlignment = Alignment.TopStart
+                        .then(if (previewZoom > 1.05f) Modifier.width(baseWidthDp * previewZoom) else Modifier.fillMaxWidth())
+                        .aspectRatio(ratio.coerceIn(0.55f, 1.8f))
+                        .clip(RoundedCornerShape(10.dp))
+                        .border(1.dp, palette.border, RoundedCornerShape(10.dp))
+                        .background(Color.White)
                 ) {
-                    Text(
-                        text = box.text,
-                        color = fg,
-                        fontSize = (box.fontSizePt * 0.65f).coerceIn(8f, 20f).sp,
-                        fontWeight = if (box.bold) FontWeight.Bold else FontWeight.Normal,
-                        maxLines = 4,
-                        overflow = TextOverflow.Ellipsis
+                val density = LocalDensity.current
+                val cwPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
+                val chPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
+
+                if (loading) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(strokeWidth = 2.dp, color = palette.accent, modifier = Modifier.size(28.dp))
+                    }
+                } else previewBmp?.let { bmp ->
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = "PDF overlay preview",
+                        contentScale = ContentScale.FillBounds,
+                        modifier = Modifier.fillMaxSize()
                     )
                 }
+
+                // Live snap alignment crosshairs
+                if (activeSnapX) {
+                    Box(Modifier.offset { IntOffset((cwPx * 0.5f).roundToInt(), 0) }.width(1.dp).fillMaxSize().background(palette.accent.copy(alpha = 0.85f)))
+                }
+                if (activeSnapY) {
+                    Box(Modifier.offset { IntOffset(0, (chPx * 0.5f).roundToInt()) }.fillMaxWidth().height(1.dp).background(palette.accent.copy(alpha = 0.85f)))
+                }
+                if (activeSnapLeft) {
+                    Box(Modifier.offset { IntOffset((cwPx * TextSnapRules.MARGIN_LEFT).roundToInt(), 0) }.width(1.dp).fillMaxSize().background(Color(0xFF2563EB).copy(alpha = 0.7f)))
+                }
+                if (activeSnapRight) {
+                    Box(Modifier.offset { IntOffset((cwPx * TextSnapRules.MARGIN_RIGHT).roundToInt(), 0) }.width(1.dp).fillMaxSize().background(Color(0xFF2563EB).copy(alpha = 0.7f)))
+                }
+
+                pageOverlays.forEach { box ->
+                    val isSelected = box.id == selectedId
+                    val bg = if (box.coverBgHex.isNotBlank()) Color.White.copy(alpha = 0.96f) else Color.Transparent
+                    val fg = OVERLAY_INK_COLORS.firstOrNull { it.first == box.colorHex }?.second ?: Color(0xFF141518)
+                    Box(
+                        modifier = Modifier
+                            .offset {
+                                IntOffset((box.normX * cwPx).roundToInt(), (box.normY * chPx).roundToInt())
+                            }
+                            .size(
+                                width = with(density) { (box.normW * cwPx).toDp() },
+                                height = with(density) { (box.normH * chPx).toDp() }
+                            )
+                            .background(bg)
+                            .border(
+                                if (isSelected) 2.dp else 1.dp,
+                                if (isSelected) palette.accent else Color(0xFF3B82F6).copy(alpha = 0.75f)
+                            )
+                            .clickable { selectedId = box.id }
+                            .pointerInput(box.id, cwPx, chPx, snapEnabled) {
+                                var rawX = 0f
+                                var rawY = 0f
+                                detectDragGestures(
+                                    onDragStart = {
+                                        val start = overlays.firstOrNull { it.id == box.id }
+                                        rawX = start?.normX ?: box.normX
+                                        rawY = start?.normY ?: box.normY
+                                    },
+                                    onDragEnd = {
+                                        activeSnapX = false; activeSnapY = false
+                                        activeSnapLeft = false; activeSnapRight = false
+                                    },
+                                    onDragCancel = {
+                                        activeSnapX = false; activeSnapY = false
+                                        activeSnapLeft = false; activeSnapRight = false
+                                    }
+                                ) { change, drag ->
+                                    change.consume()
+                                    val i = overlays.indexOfFirst { it.id == box.id }
+                                    if (i >= 0) {
+                                        val cur = overlays[i]
+                                        rawX = (rawX + drag.x / cwPx).coerceIn(0f, (1f - cur.normW).coerceAtLeast(0f))
+                                        rawY = (rawY + drag.y / chPx).coerceIn(0f, (1f - cur.normH).coerceAtLeast(0f))
+                                        val res = TextSnapRules.applySnap(
+                                            NormTextRect(rawX, rawY, cur.normW, cur.normH),
+                                            snapEnabled = snapEnabled
+                                        )
+                                        activeSnapX = res.snappedCenterX
+                                        activeSnapY = res.snappedCenterY
+                                        activeSnapLeft = res.snappedLeftMargin
+                                        activeSnapRight = res.snappedRightMargin
+                                        overlays[i] = cur.copy(normX = res.rect.x, normY = res.rect.y, normW = res.rect.w, normH = res.rect.h)
+                                        onDirtyChange(true)
+                                    }
+                                }
+                            }
+                    ) {
+                        Text(
+                            text = box.text,
+                            color = fg,
+                            fontSize = (box.fontSizePt * 0.65f * previewZoom).coerceIn(7f, 34f).sp,
+                            fontWeight = if (box.bold) FontWeight.Bold else FontWeight.Normal,
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                        )
+                        // Corner resize drag handle when selected
+                        if (isSelected) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .size(22.dp)
+                                    .clip(RoundedCornerShape(topStart = 5.dp))
+                                    .background(palette.accent)
+                                    .pointerInput(box.id, cwPx, chPx) {
+                                        detectDragGestures { change, drag ->
+                                            change.consume()
+                                            val i = overlays.indexOfFirst { it.id == box.id }
+                                            if (i >= 0) {
+                                                val cur = overlays[i]
+                                                val next = TextSnapRules.resize(
+                                                    NormTextRect(cur.normX, cur.normY, cur.normW, cur.normH),
+                                                    drag.x / cwPx,
+                                                    drag.y / chPx
+                                                )
+                                                overlays[i] = cur.copy(normW = next.w, normH = next.h)
+                                                onDirtyChange(true)
+                                            }
+                                        }
+                                    }
+                            )
+                        }
+                    }
+                }
             }
+        }
         }
 
         if (selIdx >= 0) {
@@ -452,6 +609,35 @@ fun PdfOverlayPanel(
                 border = BorderStroke(1.dp, palette.border)
             ) {
                 Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // Live precision coordinates + Center X + Duplicate + Delete
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "X: ${"%.1f".format(sel.normX * 100)}% · Y: ${"%.1f".format(sel.normY * 100)}% · W: ${"%.1f".format(sel.normW * 100)}%",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            color = palette.accentInk
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Surface(color = palette.surfaceAlt, shape = RoundedCornerShape(6.dp), modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable {
+                                updateSelRect { TextSnapRules.centerHorizontally(it) }
+                            }) { Text(if (isId) "Tengah X" else "Center X", fontSize = 10.sp, color = palette.ink, modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)) }
+                            Surface(color = palette.surfaceAlt, shape = RoundedCornerShape(6.dp), modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable {
+                                val clamped = TextSnapRules.clampRect(NormTextRect(sel.normX, sel.normY + 0.06f, sel.normW, sel.normH))
+                                val dup = sel.copy(id = java.util.UUID.randomUUID().toString().take(8), normX = clamped.x, normY = clamped.y, normW = clamped.w, normH = clamped.h)
+                                overlays.add(dup)
+                                selectedId = dup.id
+                                onDirtyChange(true)
+                            }) { Text(if (isId) "Salin" else "Dup", fontSize = 10.sp, color = palette.ink, modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)) }
+                            Surface(color = palette.accent.copy(alpha = 0.14f), shape = RoundedCornerShape(6.dp), modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable {
+                                overlays.removeAt(selIdx); selectedId = null
+                                onDirtyChange(overlays.isNotEmpty())
+                            }) { Text(if (isId) "Hapus" else "Del", fontSize = 10.sp, color = palette.accentInk, modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)) }
+                        }
+                    }
+
                     BasicTextField(
                         value = sel.text,
                         onValueChange = { overlays[selIdx] = sel.copy(text = it) },
@@ -463,36 +649,58 @@ fun PdfOverlayPanel(
                             .background(palette.surfaceAlt)
                             .padding(horizontal = 10.dp, vertical = 8.dp)
                     )
+
+                    // Precision Nudge D-Pad (0.5% step!)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(if (isId) "Geser halus:" else "Nudge:", style = MaterialTheme.typography.labelSmall, color = palette.mute)
+                        listOf(
+                            "←" to (-TextSnapRules.NUDGE_STEP to 0f),
+                            "↑" to (0f to -TextSnapRules.NUDGE_STEP),
+                            "↓" to (0f to TextSnapRules.NUDGE_STEP),
+                            "→" to (TextSnapRules.NUDGE_STEP to 0f)
+                        ).forEach { (glyph, delta) ->
+                            OutlinedButton(
+                                onClick = { updateSelRect { TextSnapRules.nudge(it, delta.first, delta.second) } },
+                                shape = RoundedCornerShape(7.dp),
+                                contentPadding = PaddingValues(0.dp),
+                                modifier = Modifier.size(34.dp)
+                            ) { Text(glyph, fontSize = 14.sp, color = palette.ink) }
+                        }
+                        Spacer(Modifier.weight(1f))
+                        Text("${sel.fontSizePt.roundToInt()} pt", style = MaterialTheme.typography.labelSmall, color = palette.ink)
+                        OutlinedButton(onClick = { overlays[selIdx] = sel.copy(fontSizePt = (sel.fontSizePt - 1f).coerceIn(6f, 48f)) }, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(32.dp)) { Text("−", fontSize = 13.sp) }
+                        OutlinedButton(onClick = { overlays[selIdx] = sel.copy(fontSizePt = (sel.fontSizePt + 1f).coerceIn(6f, 48f)) }, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(32.dp)) { Text("+", fontSize = 13.sp) }
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         OutlinedButton(onClick = { overlays[selIdx] = sel.copy(bold = !sel.bold) }, modifier = Modifier.height(32.dp)) {
-                            Text("B", fontWeight = if (sel.bold) FontWeight.ExtraBold else FontWeight.Normal, color = if (sel.bold) palette.accent else palette.ink)
+                            Text("B", fontWeight = if (sel.bold) FontWeight.ExtraBold else FontWeight.Normal, color = if (sel.bold) palette.accentInk else palette.ink)
                         }
-                        OutlinedButton(onClick = { overlays[selIdx] = sel.copy(fontSizePt = (sel.fontSizePt - 2f).coerceIn(7f, 36f)) }, modifier = Modifier.height(32.dp)) { Text("A−", fontSize = 11.sp) }
-                        OutlinedButton(onClick = { overlays[selIdx] = sel.copy(fontSizePt = (sel.fontSizePt + 2f).coerceIn(7f, 36f)) }, modifier = Modifier.height(32.dp)) { Text("A+", fontSize = 11.sp) }
                         OVERLAY_INK_COLORS.forEach { (hex, c) ->
                             Box(
                                 modifier = Modifier
-                                    .size(22.dp)
+                                    .size(24.dp)
                                     .clip(CircleShape)
                                     .background(c)
-                                    .border(if (sel.colorHex == hex) 2.dp else 0.dp, palette.accent, CircleShape)
+                                    .border(if (sel.colorHex == hex) 2.5.dp else 1.dp, if (sel.colorHex == hex) palette.accent else palette.border, CircleShape)
                                     .clickable { overlays[selIdx] = sel.copy(colorHex = hex) }
                             )
                         }
                         OutlinedButton(onClick = {
                             overlays[selIdx] = sel.copy(coverBgHex = if (sel.coverBgHex.isBlank()) "FFFFFF" else "")
                         }, modifier = Modifier.height(32.dp)) {
-                            Text(if (sel.coverBgHex.isNotBlank()) (if (isId) "Tutup Putih" else "White Bg") else (if (isId) "Transparan" else "Clear Bg"), fontSize = 11.sp)
+                            Text(if (sel.coverBgHex.isNotBlank()) (if (isId) "Latar Putih" else "White Bg") else (if (isId) "Transparan" else "Clear Bg"), fontSize = 11.sp)
                         }
-                        OutlinedButton(onClick = { overlays[selIdx] = sel.copy(normW = (sel.normW + 0.08f).coerceIn(0.1f, 0.98f)) }, modifier = Modifier.height(32.dp)) { Text("W+", fontSize = 11.sp) }
-                        OutlinedButton(onClick = { overlays[selIdx] = sel.copy(normW = (sel.normW - 0.08f).coerceIn(0.1f, 0.98f)) }, modifier = Modifier.height(32.dp)) { Text("W−", fontSize = 11.sp) }
-                        OutlinedButton(onClick = { overlays.removeAt(selIdx); selectedId = null }, modifier = Modifier.height(32.dp)) {
-                            Text(if (isId) "Hapus" else "Del", fontSize = 11.sp, color = palette.accent)
-                        }
+                        OutlinedButton(onClick = { updateSelRect { TextSnapRules.resize(it, 0.05f, 0f) } }, modifier = Modifier.height(32.dp)) { Text("W+", fontSize = 11.sp) }
+                        OutlinedButton(onClick = { updateSelRect { TextSnapRules.resize(it, -0.05f, 0f) } }, modifier = Modifier.height(32.dp)) { Text("W−", fontSize = 11.sp) }
                     }
                 }
             }
@@ -506,7 +714,7 @@ fun PdfOverlayPanel(
             modifier = Modifier.fillMaxWidth().height(44.dp)
         ) {
             Text(
-                if (isId) "Simpan Overlay Teks (${overlays.size})" else "Save Text Overlays (${overlays.size})",
+                if (isId) "Simpan Teks ke PDF (${overlays.size})" else "Apply Text to PDF (${overlays.size})",
                 fontWeight = FontWeight.SemiBold
             )
         }
@@ -622,7 +830,7 @@ fun PdfFormsPanel(
                                                 Text(
                                                     opt,
                                                     fontSize = 12.sp,
-                                                    color = if (sel) Color.White else palette.ink,
+                                                    color = if (sel) palette.bg else palette.ink,
                                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                                 )
                                             }
@@ -700,7 +908,7 @@ fun PdfCommentsPanel(
             Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (replyTargetId != null) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                        Text(if (isId) "Membalas komentar…" else "Replying to thread…", style = MaterialTheme.typography.labelSmall, color = palette.accent)
+                        Text(if (isId) "Membalas komentar…" else "Replying to thread…", style = MaterialTheme.typography.labelSmall, color = palette.accentInk)
                         Text(if (isId) "Batal" else "Cancel", style = MaterialTheme.typography.labelSmall, color = palette.mute, modifier = Modifier.clickable { replyTargetId = null })
                     }
                 }
@@ -747,7 +955,7 @@ fun PdfCommentsPanel(
                             replyTargetId = null
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = palette.ink, contentColor = Color.White),
+                    colors = ButtonDefaults.buttonColors(containerColor = palette.ink, contentColor = palette.bg),
                     shape = RoundedCornerShape(8.dp),
                     modifier = Modifier.align(Alignment.End).height(34.dp)
                 ) { Text(if (replyTargetId != null) (if (isId) "Balas" else "Reply") else (if (isId) "Tambah" else "Add"), fontSize = 12.sp) }
@@ -773,7 +981,7 @@ fun PdfCommentsPanel(
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text(root.author, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold), color = palette.ink)
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text(if (isId) "Balas" else "Reply", style = MaterialTheme.typography.labelSmall, color = palette.accent, modifier = Modifier.clickable { replyTargetId = root.id })
+                                Text(if (isId) "Balas" else "Reply", style = MaterialTheme.typography.labelSmall, color = palette.accentInk, modifier = Modifier.clickable { replyTargetId = root.id })
                                 IconButton(
                                     onClick = { comments.removeAll { it.id == root.id || it.parentId == root.id } },
                                     modifier = Modifier.size(20.dp)

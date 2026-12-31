@@ -54,12 +54,14 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -72,10 +74,12 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -87,6 +91,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -163,6 +168,7 @@ import com.vse.files.parser.SpreadsheetEngine
 import com.vse.files.parser.TextRun
 import com.vse.files.parser.UniversalFileLoader
 import com.vse.files.parser.WordBlock
+import com.vse.files.ui.components.ToolIcons
 import com.vse.files.ui.components.VseIcons
 import com.vse.files.ui.strings.AppStrings
 import com.vse.files.ui.theme.LocalVsePalette
@@ -177,6 +183,10 @@ import kotlin.math.roundToInt
 
 private val HTML_STRIP_REGEX = Regex("(?is)<(script|style)[^>]*>.*?</\\1>")
 
+private val slideBmpCache = object : android.util.LruCache<String, Bitmap>(24 * 1024) {
+    override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
+}
+
 private fun isDarkColor(c: Color): Boolean =
     (0.299f * c.red + 0.587f * c.green + 0.114f * c.blue) < 0.45f
 
@@ -186,6 +196,7 @@ fun UniversalReaderScreen(
     strings: AppStrings,
     onBack: () -> Unit,
     onShare: (String, String) -> Unit,
+    onRenameCurrentDoc: (String, String) -> Unit = { _, _ -> },
     onSaveCopy: (String) -> Unit,
     onOpenArchiveEntry: (String, String) -> Unit,
     onInspectHexFallback: () -> Unit,
@@ -220,6 +231,11 @@ fun UniversalReaderScreen(
     var isEditMode by rememberSaveable(doc?.meta?.sourceUri, doc?.meta?.fileName, readerDest?.startInEditMode) {
         mutableStateOf(readerDest?.startInEditMode == true)
     }
+    var pdfEditTabOverride by remember(doc?.meta?.sourceUri, readerDest?.initialEditTab) {
+        mutableIntStateOf(readerDest?.initialEditTab ?: 0)
+    }
+    var showPdfActionsSheet by remember { mutableStateOf(false) }
+    var readerFullscreen by rememberSaveable(doc?.meta?.sourceUri) { mutableStateOf(false) }
     var hasUnsavedEdits by rememberSaveable(doc?.meta?.sourceUri, isEditMode) { mutableStateOf(false) }
     var pendingExitAction by remember { mutableIntStateOf(0) } // 1 = exit edit mode, 2 = navigate back
     var moreMenuExpanded by remember { mutableStateOf(false) }
@@ -275,6 +291,9 @@ fun UniversalReaderScreen(
     BackHandler(enabled = isEditMode) {
         requestExitEdit(1)
     }
+    BackHandler(enabled = !isEditMode && readerFullscreen) {
+        readerFullscreen = false
+    }
 
     val supportsInlineEdit = doc is ParsedDocument.PdfDoc ||
         doc is ParsedDocument.WordDoc ||
@@ -326,7 +345,7 @@ fun UniversalReaderScreen(
             .navigationBarsPadding()
             .displayCutoutPadding()
     ) {
-        Surface(color = p.panel) {
+        if (!readerFullscreen || isEditMode) Surface(color = p.panel) {
             Column {
             Row(
                 modifier = Modifier
@@ -439,7 +458,13 @@ fun UniversalReaderScreen(
                     if (canExportOrShare && (supportsInlineEdit || canConvert || doc is ParsedDocument.ImageDoc)) {
                         Box {
                             IconButton(
-                                onClick = { moreMenuExpanded = true },
+                                onClick = {
+                                    if (doc is ParsedDocument.PdfDoc && !isEditMode) {
+                                        showPdfActionsSheet = true
+                                    } else {
+                                        moreMenuExpanded = true
+                                    }
+                                },
                                 modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(VseIcons.MoreVert, strings.moreOptionsDesc, tint = p.ink)
@@ -613,7 +638,7 @@ fun UniversalReaderScreen(
                             doc = activeDoc,
                             strings = strings,
                             isId = isIdLang,
-                            initialTab = readerDest?.initialEditTab ?: 0,
+                            initialTab = pdfEditTabOverride,
                             onDirtyChange = { hasUnsavedEdits = it },
                             onApplyRedactions = { boxes ->
                                 hasUnsavedEdits = false
@@ -681,6 +706,19 @@ fun UniversalReaderScreen(
                             strings = strings,
                             searchQuery = if (isDocSearchOpen) docSearchQuery else "",
                             searchCursor = docSearchCursor,
+                            showActionsSheet = showPdfActionsSheet,
+                            onDismissActionsSheet = { showPdfActionsSheet = false },
+                            isFullscreen = readerFullscreen,
+                            onToggleFullscreen = { readerFullscreen = !readerFullscreen },
+                            onShareDoc = { onShare(activeDoc.meta.sourceUri, activeDoc.meta.fileName) },
+                            onSaveCopyDoc = { onSaveCopy(activeDoc.meta.fileName) },
+                            onRenameDoc = { newName -> onRenameCurrentDoc(activeDoc.meta.sourceUri, newName) },
+                            onOpenTools = { onOpenToolsForDoc(activeDoc.meta.sourceUri) },
+                            onOpenEditAtTab = { tab ->
+                                readerFullscreen = false
+                                pdfEditTabOverride = tab
+                                isEditMode = true
+                            },
                             onSearchMetaUpdate = { count, status ->
                                 docSearchMatchCount = count
                                 docSearchStatusOverride = status
@@ -746,6 +784,8 @@ fun UniversalReaderScreen(
                             doc = activeDoc,
                             strings = strings,
                             showNotesDefault = state.userSettings.showPptxNotes,
+                            isFullscreen = readerFullscreen,
+                            onToggleFullscreen = { readerFullscreen = !readerFullscreen },
                             searchQuery = if (isDocSearchOpen) docSearchQuery else "",
                             searchCursor = docSearchCursor,
                             onSearchCount = { count -> docSearchMatchCount = count }
@@ -796,13 +836,22 @@ fun UniversalReaderScreen(
     }
 }
 
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun PdfReaderView(
     doc: ParsedDocument.PdfDoc,
     strings: AppStrings,
     searchQuery: String = "",
     searchCursor: Int = 0,
+    showActionsSheet: Boolean = false,
+    onDismissActionsSheet: () -> Unit = {},
+    isFullscreen: Boolean = false,
+    onToggleFullscreen: () -> Unit = {},
+    onShareDoc: () -> Unit = {},
+    onSaveCopyDoc: () -> Unit = {},
+    onRenameDoc: (String) -> Unit = {},
+    onOpenTools: () -> Unit = {},
+    onOpenEditAtTab: (Int) -> Unit = {},
     onSearchMetaUpdate: (Int, String?) -> Unit = { _, _ -> }
 ) {
     val p = LocalVsePalette.current
@@ -816,6 +865,12 @@ private fun PdfReaderView(
     var zoomScale by remember { mutableFloatStateOf(1f) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
     var showChrome by remember { mutableStateOf(true) }
+    var showPageNumberPill by rememberSaveable(doc.localFilePath) { mutableStateOf(true) }
+    var showViewSettingsSheet by remember { mutableStateOf(false) }
+    var showRenameDialog by remember { mutableStateOf(false) }
+    var renameDraft by remember { mutableStateOf("") }
+    var indexedPages by remember(doc.localFilePath) { mutableStateOf<List<String>?>(null) }
+    var isIndexing by remember(doc.localFilePath) { mutableStateOf(false) }
     var colorMode by remember { mutableIntStateOf(BookmarksStore.getColorMode(ctx)) } // 0=Light, 1=Sepia, 2=EyeCare, 3=Grey, 4=Night
     var horizontalPaging by remember { mutableStateOf(BookmarksStore.isHorizontalPaging(ctx)) }
     val docBmKey = doc.meta.fileName + "_" + doc.meta.sizeBytes
@@ -832,6 +887,7 @@ private fun PdfReaderView(
     // Native offline Android Text-to-Speech (Read Aloud) — 0 KB extra APK size
     var isSpeaking by remember { mutableStateOf(false) }
     var ttsReady by remember { mutableStateOf(false) }
+    val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
     val tts = remember {
         var inst: TextToSpeech? = null
         inst = TextToSpeech(ctx) { status ->
@@ -840,12 +896,12 @@ private fun PdfReaderView(
                 inst?.language = targetLocale
                 inst?.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {}
-                    override fun onDone(utteranceId: String?) { isSpeaking = false }
+                    override fun onDone(utteranceId: String?) { mainHandler.post { isSpeaking = false } }
                     @Deprecated("Deprecated in Java")
-                    override fun onError(utteranceId: String?) { isSpeaking = false }
-                    override fun onError(utteranceId: String?, errorCode: Int) { isSpeaking = false }
+                    override fun onError(utteranceId: String?) { mainHandler.post { isSpeaking = false } }
+                    override fun onError(utteranceId: String?, errorCode: Int) { mainHandler.post { isSpeaking = false } }
                 })
-                ttsReady = true
+                mainHandler.post { ttsReady = true }
             }
         }
         inst
@@ -898,6 +954,24 @@ private fun PdfReaderView(
             else listState.animateScrollToItem(safe)
         }
     }
+    fun toggleReadAloud() {
+        if (!ttsReady) return
+        if (isSpeaking) {
+            tts.stop()
+            isSpeaking = false
+        } else {
+            scope.launch {
+                val pages = indexedPages ?: withContext(Dispatchers.IO) {
+                    runCatching { PdfBoxTextEngine.extractPagesText(File(doc.localFilePath)) }.getOrDefault(emptyList())
+                }.also { indexedPages = it }
+                val txt = pages.getOrNull((currentPage - 1).coerceAtLeast(0)).orEmpty().trim()
+                if (txt.isNotEmpty()) {
+                    isSpeaking = true
+                    tts.speak(txt.take(3800), TextToSpeech.QUEUE_FLUSH, null, "vse_tts_p$currentPage")
+                }
+            }
+        }
+    }
     var copyAllPages by rememberSaveable(doc.localFilePath) { mutableStateOf(false) }
     var copiedNotice by remember { mutableStateOf(false) }
     LaunchedEffect(copiedNotice) {
@@ -906,8 +980,6 @@ private fun PdfReaderView(
 
     // Lazily extract real Unicode per-page text via Apache PDFBox (/ToUnicode CMaps + Identity-H)
     val qTrim = searchQuery.trim()
-    var indexedPages by remember(doc.localFilePath) { mutableStateOf<List<String>?>(null) }
-    var isIndexing by remember(doc.localFilePath) { mutableStateOf(false) }
 
     LaunchedEffect(doc.localFilePath, qTrim.isNotEmpty() || showTextSelectMode) {
         if ((qTrim.isNotEmpty() || showTextSelectMode) && indexedPages == null && !isIndexing) {
@@ -956,10 +1028,10 @@ private fun PdfReaderView(
         }
     }
 
-    LaunchedEffect(searchCursor, pdfMatches, qTrim) {
+    LaunchedEffect(searchCursor, pdfMatches, qTrim, horizontalPaging) {
         if (qTrim.isNotEmpty() && pdfMatches.isNotEmpty()) {
             val targetPage = pdfMatches[searchCursor % pdfMatches.size].first
-            listState.animateScrollToItem(targetPage.coerceIn(0, (doc.pageCount - 1).coerceAtLeast(0)))
+            jumpToPage(targetPage)
         }
     }
 
@@ -968,7 +1040,7 @@ private fun PdfReaderView(
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
             // Enhanced Reader Control Strip: Page, Color Mode (Normal/Sepia/Night), Swipe/Scroll, Bookmark, Select Text
-            AnimatedVisibility(visible = showChrome || showTextSelectMode) {
+            AnimatedVisibility(visible = (showChrome && !isFullscreen) || showTextSelectMode) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1046,21 +1118,7 @@ private fun PdfReaderView(
                         shape = RoundedCornerShape(6.dp),
                         border = BorderStroke(1.dp, if (isSpeaking) p.accent else p.border),
                         modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable(enabled = ttsReady) {
-                            if (isSpeaking) {
-                                tts.stop()
-                                isSpeaking = false
-                            } else {
-                                scope.launch {
-                                    val pages = indexedPages ?: withContext(Dispatchers.IO) {
-                                        runCatching { PdfBoxTextEngine.extractPagesText(File(doc.localFilePath)) }.getOrDefault(emptyList())
-                                    }.also { indexedPages = it }
-                                    val txt = pages.getOrNull((currentPage - 1).coerceAtLeast(0)).orEmpty().trim()
-                                    if (txt.isNotEmpty()) {
-                                        isSpeaking = true
-                                        tts.speak(txt.take(3800), TextToSpeech.QUEUE_FLUSH, null, "vse_tts_p$currentPage")
-                                    }
-                                }
-                            }
+                            toggleReadAloud()
                         }
                     ) {
                         Text(
@@ -1146,7 +1204,7 @@ private fun PdfReaderView(
                             if (copyAllPages) {
                                 pages.mapIndexedNotNull { idx, t ->
                                     val c = t.trim()
-                                    if (c.isEmpty()) null else "— Hal ${idx + 1} —\n$c"
+                                    if (c.isEmpty()) null else "— ${if (isIdLang) "Hal" else "Page"} ${idx + 1} —\n$c"
                                 }.joinToString("\n\n")
                             } else {
                                 pages.getOrNull((currentPage - 1).coerceAtLeast(0)).orEmpty().trim()
@@ -1196,7 +1254,7 @@ private fun PdfReaderView(
                     }
                 }
             }
-            AnimatedVisibility(visible = showChrome || showTextSelectMode) {
+            AnimatedVisibility(visible = (showChrome && !isFullscreen) || showTextSelectMode) {
                 HorizontalDivider(color = p.border)
             }
 
@@ -1212,7 +1270,7 @@ private fun PdfReaderView(
                             shape = RoundedCornerShape(4.dp)
                         ) {
                             Text(
-                                text = "Hal ${activeMatch.first + 1}",
+                                text = "${if (isIdLang) "Hal" else "Page"} ${activeMatch.first + 1}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = p.onAccent,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -1244,7 +1302,7 @@ private fun PdfReaderView(
                     val textBody = if (copyAllPages) {
                         pages.mapIndexedNotNull { idx, t ->
                             val c = t.trim()
-                            if (c.isEmpty()) null else "— Halaman ${idx + 1} —\n$c"
+                            if (c.isEmpty()) null else "— ${if (isIdLang) "Halaman" else "Page"} ${idx + 1} —\n$c"
                         }.joinToString("\n\n")
                     } else {
                         pages.getOrNull((currentPage - 1).coerceAtLeast(0)).orEmpty().trim()
@@ -1282,7 +1340,56 @@ private fun PdfReaderView(
                 if (horizontalPaging && doc.pageCount > 1) {
                     HorizontalPager(
                         state = pagerState,
-                        modifier = Modifier.fillMaxSize().clickable { showChrome = !showChrome }
+                        userScrollEnabled = zoomScale <= 1.02f,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clipToBounds()
+                            .clickable { showChrome = !showChrome }
+                            .pointerInput(Unit) {
+                                awaitEachGesture {
+                                    awaitFirstDown(requireUnconsumed = false)
+                                    var multiTouch = false
+                                    do {
+                                        val event = awaitPointerEvent()
+                                        val pressedCount = event.changes.count { it.pressed }
+                                        if (pressedCount >= 2) {
+                                            multiTouch = true
+                                            val zoomChange = event.calculateZoom()
+                                            val panChange = event.calculatePan()
+                                            val nextScale = (zoomScale * zoomChange).coerceIn(1f, 3.2f)
+                                            zoomScale = nextScale
+                                            if (nextScale <= 1.02f) {
+                                                panOffset = Offset.Zero
+                                            } else {
+                                                val maxX = size.width * (nextScale - 1f) * 0.5f
+                                                val maxY = size.height * (nextScale - 1f) * 0.5f
+                                                panOffset = Offset(
+                                                    (panOffset.x + panChange.x).coerceIn(-maxX, maxX),
+                                                    (panOffset.y + panChange.y).coerceIn(-maxY, maxY)
+                                                )
+                                            }
+                                            event.changes.forEach { if (it.positionChanged()) it.consume() }
+                                        } else if (pressedCount == 1 && (zoomScale > 1.02f || multiTouch)) {
+                                            val panChange = event.calculatePan()
+                                            if (zoomScale > 1.02f) {
+                                                val maxX = size.width * (zoomScale - 1f) * 0.5f
+                                                val maxY = size.height * (zoomScale - 1f) * 0.5f
+                                                panOffset = Offset(
+                                                    (panOffset.x + panChange.x).coerceIn(-maxX, maxX),
+                                                    (panOffset.y + panChange.y).coerceIn(-maxY, maxY)
+                                                )
+                                            }
+                                            event.changes.forEach { if (it.positionChanged()) it.consume() }
+                                        }
+                                    } while (event.changes.any { it.pressed })
+                                }
+                            }
+                            .graphicsLayer(
+                                scaleX = zoomScale,
+                                scaleY = zoomScale,
+                                translationX = panOffset.x,
+                                translationY = panOffset.y
+                            )
                     ) { pageIndex ->
                         var pageBmp by remember(doc.localFilePath, pageIndex) { mutableStateOf<Bitmap?>(null) }
                         LaunchedEffect(doc.localFilePath, pageIndex) {
@@ -1337,9 +1444,10 @@ private fun PdfReaderView(
                                     panOffset = Offset.Zero
                                 } else {
                                     val maxX = size.width * (nextScale - 1f) * 0.5f
+                                    val maxY = size.height * (nextScale - 1f) * 0.35f
                                     panOffset = Offset(
                                         (panOffset.x + panChange.x).coerceIn(-maxX, maxX),
-                                        0f
+                                        (panOffset.y + panChange.y).coerceIn(-maxY, maxY)
                                     )
                                 }
                                 event.changes.forEach { if (it.positionChanged()) it.consume() }
@@ -1347,8 +1455,10 @@ private fun PdfReaderView(
                                 val panChange = event.calculatePan()
                                 if (kotlin.math.abs(panChange.x) > kotlin.math.abs(panChange.y) * 1.15f) {
                                     val maxX = size.width * (zoomScale - 1f) * 0.5f
-                                    panOffset = panOffset.copy(
-                                        x = (panOffset.x + panChange.x).coerceIn(-maxX, maxX)
+                                    val maxY = size.height * (zoomScale - 1f) * 0.35f
+                                    panOffset = Offset(
+                                        (panOffset.x + panChange.x).coerceIn(-maxX, maxX),
+                                        (panOffset.y + panChange.y).coerceIn(-maxY, maxY)
                                     )
                                     event.changes.forEach { if (it.positionChanged()) it.consume() }
                                 }
@@ -1408,7 +1518,7 @@ private fun PdfReaderView(
         }
                 }
 
-        if (doc.pageCount > 1 && showChrome) {
+        if (doc.pageCount > 1 && showChrome && !isFullscreen && showPageNumberPill) {
             val pillBg = if (p.isDark) p.surfaceAlt.copy(alpha = 0.96f) else p.panel.copy(alpha = 0.96f)
             Surface(
                 modifier = Modifier
@@ -1467,6 +1577,205 @@ private fun PdfReaderView(
         }
             }
             }
+        }
+
+        if (isFullscreen) {
+            Surface(
+                color = Color(0xCC111520),
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(14.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .clickable { onToggleFullscreen() }
+            ) {
+                Text(
+                    text = if (isIdLang) "Keluar Layar Penuh" else "Exit Fullscreen",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = Color.White,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                )
+            }
+        }
+
+        if (showActionsSheet) {
+            PdfReaderActionsSheet(
+                fileName = doc.meta.fileName,
+                sizeBytes = doc.meta.sizeBytes,
+                pageCount = doc.pageCount,
+                hasToc = tocEntries.isNotEmpty(),
+                isBookmarked = bookmarks.contains(currentPage - 1),
+                bookmarkCount = bookmarks.size,
+                isFullscreen = isFullscreen,
+                isZoomed = zoomScale > 1.03f,
+                showPageNumberPill = showPageNumberPill,
+                isSpeaking = isSpeaking,
+                isId = isIdLang,
+                onDismiss = onDismissActionsSheet,
+                onEdit = { onOpenEditAtTab(11) },
+                onSign = { onOpenEditAtTab(2) },
+                onShare = onShareDoc,
+                onPrint = { printPdfFile(ctx, File(doc.localFilePath), doc.meta.fileName, pageCount = doc.pageCount, isId = isIdLang) },
+                onPages = { onOpenEditAtTab(0) },
+                onContents = { showTocDialog = true },
+                onReadAloud = { toggleReadAloud() },
+                onViewSettings = { showViewSettingsSheet = true },
+                onToggleBookmark = {
+                    bookmarks = BookmarksStore.toggleBookmark(ctx, docBmKey, currentPage - 1)
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                },
+                onShowBookmarks = { showBookmarksDialog = true },
+                onToggleFullscreen = onToggleFullscreen,
+                onResetZoom = { zoomScale = 1f; panOffset = Offset.Zero },
+                onTogglePageNumberPill = { showPageNumberPill = !showPageNumberPill },
+                onOpenWith = { openPdfWithSystemChooser(ctx, File(doc.localFilePath), isId = isIdLang) },
+                onRename = {
+                    renameDraft = doc.meta.fileName.substringBeforeLast('.')
+                    showRenameDialog = true
+                },
+                onSaveCopy = onSaveCopyDoc,
+                onConvertTools = onOpenTools
+            )
+        }
+
+        if (showViewSettingsSheet) {
+            ModalBottomSheet(
+                onDismissRequest = { showViewSettingsSheet = false },
+                containerColor = p.panel
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp)
+                        .navigationBarsPadding(),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Text(
+                        text = if (isIdLang) "Pengaturan Tampilan" else "View settings",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = p.ink
+                    )
+                    Text(
+                        text = if (isIdLang) "Warna Halaman" else "Page Theme",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = p.mute
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(
+                            0 to (if (isIdLang) "Terang" else "Paper") to Color.White,
+                            1 to "Sepia" to Color(0xFFF3E8D2),
+                            2 to (if (isIdLang) "Nyaman" else "Eye Care") to Color(0xFFE5F0DC),
+                            3 to (if (isIdLang) "Abu" else "Grey") to Color(0xFFE2E2E2),
+                            4 to (if (isIdLang) "Malam" else "Night") to Color(0xFF181B20)
+                        ).forEach { (pair, bg) ->
+                            val (idx, label) = pair
+                            val active = colorMode == idx
+                            Surface(
+                                color = bg,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(if (active) 2.5.dp else 1.dp, if (active) p.accent else p.border),
+                                modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable {
+                                    colorMode = idx
+                                    BookmarksStore.setColorMode(ctx, idx)
+                                }
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = if (idx == 4) Color(0xFFF4F1EA) else Color(0xFF141518),
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                )
+                            }
+                        }
+                    }
+                    HorizontalDivider(color = p.border)
+                    Text(
+                        text = if (isIdLang) "Mode Gulir" else "Page Navigation",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = p.mute
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        listOf(false to (if (isIdLang) "Gulir Vertikal" else "Vertical Scroll"), true to (if (isIdLang) "Geser Halaman" else "Horizontal Swipe")).forEach { (horiz, lbl) ->
+                            val active = horizontalPaging == horiz
+                            Surface(
+                                color = if (active) p.ink else p.surfaceAlt,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, if (active) p.ink else p.border),
+                                modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable {
+                                    horizontalPaging = horiz
+                                    BookmarksStore.setHorizontalPaging(ctx, horiz)
+                                }
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 12.dp)) {
+                                    Text(lbl, style = MaterialTheme.typography.labelMedium, color = if (active) p.bg else p.ink)
+                                }
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = { showPageNumberPill = !showPageNumberPill },
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text(
+                                if (showPageNumberPill) (if (isIdLang) "Sembunyikan # Hal" else "Hide Page #")
+                                else (if (isIdLang) "Tampilkan # Hal" else "Show Page #"),
+                                color = p.ink
+                            )
+                        }
+                        if (zoomScale > 1.03f) {
+                            TextButton(onClick = { zoomScale = 1f; panOffset = Offset.Zero }) {
+                                Text(if (isIdLang) "Reset Zoom" else "Reset zoom", color = p.accentInk)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                }
+            }
+        }
+
+        if (showRenameDialog) {
+            AlertDialog(
+                onDismissRequest = { showRenameDialog = false },
+                containerColor = p.panel,
+                title = { Text(if (isIdLang) "Ganti Nama Dokumen" else "Rename Document", color = p.ink) },
+                text = {
+                    BasicTextField(
+                        value = renameDraft,
+                        onValueChange = { renameDraft = it },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = p.ink),
+                        cursorBrush = SolidColor(p.accent),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(p.surfaceAlt, RoundedCornerShape(8.dp))
+                            .border(1.dp, p.border, RoundedCornerShape(8.dp))
+                            .padding(12.dp)
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            val clean = renameDraft.trim()
+                            if (clean.isNotEmpty()) {
+                                val finalName = if (clean.endsWith(".pdf", true)) clean else "$clean.pdf"
+                                onRenameDoc(finalName)
+                            }
+                            showRenameDialog = false
+                        }
+                    ) { Text(if (isIdLang) "Simpan" else "Save", color = p.accentInk) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showRenameDialog = false }) { Text(strings.cancel, color = p.mute) }
+                }
+            )
         }
 
         if (showGoToDialog) {
@@ -1808,15 +2117,23 @@ private fun WordReaderView(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SpreadsheetReaderView(doc: ParsedDocument.SpreadsheetDoc, strings: AppStrings) {
     val p = LocalVsePalette.current
+    val isIdLang = strings.pageLabel.equals("hal", ignoreCase = true)
+    val clipboard = LocalClipboardManager.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val view = LocalView.current
+    val sheetGreen = if (p.isDark) Color(0xFF247D4E) else Color(0xFF1E6B42)
+    val sheetGreenSoft = if (p.isDark) Color(0xFF163826) else Color(0xFFECF7F0)
     var activeSheetIdx by rememberSaveable { mutableIntStateOf(0) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var selectedCell by remember { mutableStateOf<SheetCell?>(null) }
+    var cellSheetTarget by remember { mutableStateOf<SheetCell?>(null) }
+    var rowSheetTargetIdx by remember { mutableStateOf<Int?>(null) }
+    var zoomScale by rememberSaveable { mutableFloatStateOf(1f) }
     val sheet = doc.sheets.getOrNull(activeSheetIdx)
     val qLower = searchQuery.trim().lowercase(Locale.ROOT)
     val matchingCells = remember(sheet, qLower) {
@@ -1851,19 +2168,21 @@ private fun SpreadsheetReaderView(doc: ParsedDocument.SpreadsheetDoc, strings: A
                     val active = idx == activeSheetIdx
                     Surface(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
+                            .clip(RoundedCornerShape(8.dp))
                             .clickable {
                                 activeSheetIdx = idx
                                 selectedCell = null
+                                cellSheetTarget = null
+                                rowSheetTargetIdx = null
                             },
-                        color = if (active) p.ink else p.panel,
-                        border = BorderStroke(1.dp, if (active) p.ink else p.border),
-                        shape = RoundedCornerShape(6.dp)
+                        color = if (active) sheetGreen else p.panel,
+                        border = BorderStroke(1.dp, if (active) sheetGreen else p.border),
+                        shape = RoundedCornerShape(8.dp)
                     ) {
                         Text(
                             text = "${s.name} (${s.maxRow}×${s.maxCol})",
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (active) p.bg else p.ink,
+                            color = if (active) Color.White else p.ink,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                         )
                     }
@@ -1871,30 +2190,32 @@ private fun SpreadsheetReaderView(doc: ParsedDocument.SpreadsheetDoc, strings: A
             }
         }
 
+        // Compact mobile spreadsheet toolbar: Search + Zoom (− 100% +)
         Surface(color = p.panel) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Surface(
-                    color = p.panel,
+                    color = p.surfaceAlt.copy(alpha = 0.65f),
                     shape = RoundedCornerShape(10.dp),
                     border = BorderStroke(1.dp, p.border),
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                    modifier = Modifier.weight(1f).heightIn(min = 42.dp)
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(VseIcons.Search, null, tint = p.mute, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
+                        Icon(VseIcons.Search, null, tint = p.mute, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
                         Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                             if (searchQuery.isEmpty()) {
                                 Text(
                                     text = strings.searchInSheet,
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    style = MaterialTheme.typography.bodySmall,
                                     color = p.mute,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -1914,22 +2235,17 @@ private fun SpreadsheetReaderView(doc: ParsedDocument.SpreadsheetDoc, strings: A
                                         }
                                     }
                                 ),
-                                textStyle = MaterialTheme.typography.bodyMedium.copy(color = p.ink),
-                                cursorBrush = SolidColor(p.accentInk),
+                                textStyle = MaterialTheme.typography.bodySmall.copy(color = p.ink),
+                                cursorBrush = SolidColor(sheetGreen),
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
                         if (searchQuery.isNotEmpty()) {
-                            val counterText = if (matchCount > 0) {
-                                "${(matchCursor % matchCount) + 1}/$matchCount"
-                            } else {
-                                "0"
-                            }
                             Text(
-                                text = counterText,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (matchCount > 0) p.accentInk else p.mute,
-                                modifier = Modifier.padding(horizontal = 4.dp)
+                                text = if (matchCount > 0) "${(matchCursor % matchCount) + 1}/$matchCount" else "0",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                color = if (matchCount > 0) sheetGreen else p.mute,
+                                modifier = Modifier.padding(horizontal = 3.dp)
                             )
                             if (matchCount > 0) {
                                 IconButton(
@@ -1939,14 +2255,9 @@ private fun SpreadsheetReaderView(doc: ParsedDocument.SpreadsheetDoc, strings: A
                                         matchCursor = prevIdx
                                         selectedCell = matchingCells[prevIdx]
                                     },
-                                    modifier = Modifier.size(48.dp)
+                                    modifier = Modifier.size(34.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = VseIcons.ChevronLeft,
-                                        contentDescription = strings.previousPageDesc,
-                                        tint = p.accentInk,
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                                    Icon(VseIcons.ChevronLeft, strings.previousPageDesc, tint = sheetGreen, modifier = Modifier.size(16.dp))
                                 }
                                 IconButton(
                                     onClick = {
@@ -1955,14 +2266,9 @@ private fun SpreadsheetReaderView(doc: ParsedDocument.SpreadsheetDoc, strings: A
                                         matchCursor = nextIdx
                                         selectedCell = matchingCells[nextIdx]
                                     },
-                                    modifier = Modifier.size(48.dp)
+                                    modifier = Modifier.size(34.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = VseIcons.ChevronRight,
-                                        contentDescription = strings.nextPageDesc,
-                                        tint = p.accentInk,
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                                    Icon(VseIcons.ChevronRight, strings.nextPageDesc, tint = sheetGreen, modifier = Modifier.size(16.dp))
                                 }
                             }
                             IconButton(
@@ -1971,58 +2277,65 @@ private fun SpreadsheetReaderView(doc: ParsedDocument.SpreadsheetDoc, strings: A
                                     focusManager.clearFocus()
                                     keyboardController?.hide()
                                 },
-                                modifier = Modifier.size(48.dp)
+                                modifier = Modifier.size(34.dp)
                             ) {
-                                Icon(
-                                    imageVector = VseIcons.Close,
-                                    contentDescription = strings.clearFilter,
-                                    tint = p.mute,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                                Icon(VseIcons.Close, strings.clearFilter, tint = p.mute, modifier = Modifier.size(15.dp))
                             }
                         }
+                    }
+                }
+
+                // Zoom control (− 100% +)
+                Surface(
+                    color = sheetGreenSoft,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, sheetGreen.copy(alpha = 0.25f))
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.height(42.dp)) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clickable(enabled = zoomScale > 0.51f) {
+                                    zoomScale = ((zoomScale - 0.25f).coerceIn(0.5f, 2f))
+                                }
+                        ) { Text("−", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = if (zoomScale > 0.51f) sheetGreen else p.mute.copy(0.4f)) }
+                        Text(
+                            text = "${(zoomScale * 100).roundToInt()}%",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"),
+                            color = sheetGreen,
+                            modifier = Modifier
+                                .clickable { zoomScale = 1f }
+                                .padding(horizontal = 2.dp)
+                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clickable(enabled = zoomScale < 1.99f) {
+                                    zoomScale = ((zoomScale + 0.25f).coerceIn(0.5f, 2f))
+                                }
+                        ) { Text("+", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = if (zoomScale < 1.99f) sheetGreen else p.mute.copy(0.4f)) }
                     }
                 }
             }
         }
 
-        HorizontalDivider(color = p.border)
-
-        if (selectedCell != null) {
-            val sc = selectedCell!!
-            val coord = "${SpreadsheetEngine.columnLabel(sc.col)}${sc.row + 1}"
-            Surface(color = p.surfaceAlt) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Surface(
-                        color = p.accentInk.copy(alpha = 0.12f),
-                        shape = RoundedCornerShape(4.dp),
-                        border = BorderStroke(1.dp, p.accentInk.copy(alpha = 0.4f))
-                    ) {
-                        Text(
-                            text = coord,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = p.accentInk,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-                    Text(
-                        text = if (sc.formula != null) "=${sc.formula}  \u2192  ${sc.displayValue}" else sc.displayValue.ifEmpty { strings.emptyCellText },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = p.ink,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-            HorizontalDivider(color = p.border)
+        // Hint pill matching mobile spreadsheet reader UX
+        Surface(
+            color = sheetGreenSoft,
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 5.dp)
+        ) {
+            Text(
+                text = if (isIdLang) "Ketuk sel untuk melihat teks penuh · ketuk nomor baris untuk detail satu baris"
+                else "Tap a cell to see all of its text · tap a row number to see the whole row",
+                style = MaterialTheme.typography.labelSmall,
+                color = sheetGreen,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+            )
         }
 
         if (sheet == null || sheet.rows.isEmpty()) {
@@ -2033,25 +2346,47 @@ private fun SpreadsheetReaderView(doc: ParsedDocument.SpreadsheetDoc, strings: A
                     sheet.rows.drop(1).any { row -> row.getOrNull(c)?.isNumeric == true }
                 }
             }
-            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val baseColWidthsDp = remember(sheet) {
+                FloatArray(sheet.maxCol) { c ->
+                    val maxLen = sheet.rows.take(60).maxOfOrNull { row ->
+                        row.getOrNull(c)?.displayValue?.length ?: 0
+                    } ?: 4
+                    (maxLen * 7.8f + 24f).coerceIn(82f, 220f)
+                }
+            }
+            BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 val hScroll = rememberScrollState()
                 val vScroll = rememberScrollState()
                 val largeListState = rememberLazyListState()
                 val density = LocalDensity.current
-                val rowNumWidth = 44.dp
-                val colWidth = max(92.dp, (maxWidth - rowNumWidth) / sheet.maxCol.coerceAtLeast(1))
-                val cellHeightPx = with(density) { 40.dp.toPx() }
-                val colWidthPx = with(density) { colWidth.toPx() }
+                val rowNumWidth = (44f * zoomScale).coerceIn(30f, 68f).dp
+                val headerHeight = (34f * zoomScale).coerceIn(24f, 50f).dp
+                val rowHeight = (40f * zoomScale).coerceIn(27f, 66f).dp
+                val scaledColWidths = remember(sheet, zoomScale) {
+                    List(sheet.maxCol) { c -> (baseColWidthsDp[c] * zoomScale).coerceIn(50f, 380f).dp }
+                }
+                val cellHeightPx = with(density) { rowHeight.toPx() }
                 val viewportW = with(density) { (maxWidth - rowNumWidth).toPx().coerceAtLeast(1f) }
-                val viewportH = with(density) { (maxHeight - 32.dp).toPx().coerceAtLeast(1f) }
+                val viewportH = with(density) { (maxHeight - headerHeight).toPx().coerceAtLeast(1f) }
+                val colOffsetsPx = remember(scaledColWidths, density) {
+                    val out = FloatArray(scaledColWidths.size + 1)
+                    var acc = 0f
+                    scaledColWidths.forEachIndexed { idx, dpVal ->
+                        out[idx] = acc
+                        acc += with(density) { dpVal.toPx() }
+                    }
+                    out[scaledColWidths.size] = acc
+                    out
+                }
 
+                val useLazyRows = sheet.rows.size > 300 || (sheet.rows.size * sheet.maxCol) > 1500
                 LaunchedEffect(selectedCell, sheet.rows.size) {
                     val sc = selectedCell ?: return@LaunchedEffect
-                    val targetX = ((sc.col * colWidthPx) - (viewportW - colWidthPx) * 0.5f)
-                        .roundToInt()
-                        .coerceIn(0, hScroll.maxValue)
+                    val left = colOffsetsPx.getOrElse(sc.col) { 0f }
+                    val w = colOffsetsPx.getOrElse(sc.col + 1) { left + 90f } - left
+                    val targetX = (left - (viewportW - w) * 0.5f).roundToInt().coerceIn(0, hScroll.maxValue)
                     hScroll.animateScrollTo(targetX)
-                    if (sheet.rows.size <= 300) {
+                    if (!useLazyRows) {
                         val targetY = ((sc.row * cellHeightPx) - (viewportH - cellHeightPx) * 0.5f)
                             .roundToInt()
                             .coerceIn(0, vScroll.maxValue)
@@ -2061,87 +2396,170 @@ private fun SpreadsheetReaderView(doc: ParsedDocument.SpreadsheetDoc, strings: A
                     }
                 }
 
-                Column(modifier = Modifier.fillMaxSize()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(p.surfaceAlt)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .width(rowNumWidth)
-                                .height(32.dp)
-                                .border(0.5.dp, p.border),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text("#", style = MaterialTheme.typography.labelMedium, color = p.mute)
-                        }
-                        Row(modifier = Modifier.horizontalScroll(hScroll)) {
-                            for (c in 0 until sheet.maxCol) {
-                                val isNumCol = numericCols.getOrNull(c) == true
-                                Box(
-                                    modifier = Modifier
-                                        .width(colWidth)
-                                        .height(32.dp)
-                                        .border(0.5.dp, p.border)
-                                        .padding(horizontal = 10.dp),
-                                    contentAlignment = if (isNumCol) Alignment.CenterEnd else Alignment.Center
-                                ) {
-                                    Text(
-                                        text = SpreadsheetEngine.columnLabel(c),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = p.ink
-                                    )
-                                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(Unit) {
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false)
+                                var didPinch = false
+                                do {
+                                    val ev = awaitPointerEvent()
+                                    if (ev.changes.count { it.pressed } >= 2) {
+                                        didPinch = true
+                                        val z = ev.calculateZoom()
+                                        if (kotlin.math.abs(z - 1f) > 0.01f) {
+                                            zoomScale = (zoomScale * z).coerceIn(0.5f, 2f)
+                                        }
+                                        ev.changes.forEach { if (it.positionChanged()) it.consume() }
+                                    } else if (didPinch) {
+                                        ev.changes.forEach { it.consume() }
+                                    }
+                                } while (ev.changes.any { it.pressed })
                             }
                         }
-                    }
-
-                    if (sheet.rows.size <= 300) {
-                        Row(modifier = Modifier.fillMaxSize()) {
-                            Column(
+                ) {
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        // Forest-green sticky column headers (# | A | B | C ...)
+                        Row(modifier = Modifier.fillMaxWidth().background(sheetGreen)) {
+                            Box(
                                 modifier = Modifier
                                     .width(rowNumWidth)
-                                    .verticalScroll(vScroll)
+                                    .height(headerHeight)
+                                    .border(0.5.dp, Color.White.copy(alpha = 0.28f)),
+                                contentAlignment = Alignment.Center
                             ) {
-                                for (rIdx in sheet.rows.indices) {
+                                Text(
+                                    "#",
+                                    fontSize = (11f * zoomScale).coerceIn(8f, 15f).sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                            }
+                            Row(modifier = Modifier.horizontalScroll(hScroll)) {
+                                for (c in 0 until sheet.maxCol) {
                                     Box(
                                         modifier = Modifier
-                                            .width(rowNumWidth)
-                                            .height(40.dp)
-                                            .background(p.surfaceAlt)
-                                            .border(0.5.dp, p.border),
+                                            .width(scaledColWidths[c])
+                                            .height(headerHeight)
+                                            .border(0.5.dp, Color.White.copy(alpha = 0.24f))
+                                            .padding(horizontal = 6.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Text(
-                                            text = "${rIdx + 1}",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = p.mute
+                                            text = SpreadsheetEngine.columnLabel(c),
+                                            fontSize = (11.5f * zoomScale).coerceIn(8.5f, 15f).sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White
                                         )
                                     }
                                 }
                             }
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .horizontalScroll(hScroll)
-                            ) {
+                        }
+
+                        if (!useLazyRows) {
+                            Row(modifier = Modifier.fillMaxSize()) {
                                 Column(
-                                    modifier = Modifier.verticalScroll(vScroll)
+                                    modifier = Modifier
+                                        .width(rowNumWidth)
+                                        .verticalScroll(vScroll)
+                                        .padding(bottom = 76.dp)
                                 ) {
-                                    sheet.rows.forEachIndexed { rIdx, rowCells ->
-                                        Row {
+                                    for (rIdx in sheet.rows.indices) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(rowNumWidth)
+                                                .height(rowHeight)
+                                                .background(sheetGreen)
+                                                .border(0.5.dp, Color.White.copy(alpha = 0.22f))
+                                                .clickable { rowSheetTargetIdx = rIdx },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = "${rIdx + 1}",
+                                                fontSize = (11f * zoomScale).coerceIn(8f, 14f).sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = Color.White
+                                            )
+                                        }
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .horizontalScroll(hScroll)
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .verticalScroll(vScroll)
+                                            .padding(bottom = 76.dp)
+                                    ) {
+                                        sheet.rows.forEachIndexed { rIdx, rowCells ->
+                                            Row {
+                                                for (c in 0 until sheet.maxCol) {
+                                                    val cell = rowCells.getOrNull(c) ?: SheetCell(rIdx, c, "", null, false, false)
+                                                    SpreadsheetGridCell(
+                                                        cell = cell,
+                                                        rIdx = rIdx,
+                                                        isNumericColumn = numericCols.getOrNull(c) == true,
+                                                        colWidth = scaledColWidths[c],
+                                                        rowHeight = rowHeight,
+                                                        zoomScale = zoomScale,
+                                                        accentColor = sheetGreen,
+                                                        qLower = qLower,
+                                                        isSelected = selectedCell?.row == cell.row && selectedCell?.col == cell.col,
+                                                        onClick = {
+                                                            selectedCell = cell
+                                                            cellSheetTarget = cell
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            LazyColumn(
+                                state = largeListState,
+                                contentPadding = PaddingValues(bottom = 76.dp),
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                itemsIndexed(sheet.rows) { rIdx, rowCells ->
+                                    Row(modifier = Modifier.fillMaxWidth()) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(rowNumWidth)
+                                                .height(rowHeight)
+                                                .background(sheetGreen)
+                                                .border(0.5.dp, Color.White.copy(alpha = 0.22f))
+                                                .clickable { rowSheetTargetIdx = rIdx },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = "${rIdx + 1}",
+                                                fontSize = (11f * zoomScale).coerceIn(8f, 14f).sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = Color.White
+                                            )
+                                        }
+                                        Row(modifier = Modifier.horizontalScroll(hScroll)) {
                                             for (c in 0 until sheet.maxCol) {
                                                 val cell = rowCells.getOrNull(c) ?: SheetCell(rIdx, c, "", null, false, false)
                                                 SpreadsheetGridCell(
                                                     cell = cell,
                                                     rIdx = rIdx,
                                                     isNumericColumn = numericCols.getOrNull(c) == true,
-                                                    colWidth = colWidth,
+                                                    colWidth = scaledColWidths[c],
+                                                    rowHeight = rowHeight,
+                                                    zoomScale = zoomScale,
+                                                    accentColor = sheetGreen,
                                                     qLower = qLower,
                                                     isSelected = selectedCell?.row == cell.row && selectedCell?.col == cell.col,
-                                                    onClick = { selectedCell = cell }
+                                                    onClick = {
+                                                        selectedCell = cell
+                                                        cellSheetTarget = cell
+                                                    }
                                                 )
                                             }
                                         }
@@ -2149,41 +2567,166 @@ private fun SpreadsheetReaderView(doc: ParsedDocument.SpreadsheetDoc, strings: A
                                 }
                             }
                         }
-                    } else {
-                        LazyColumn(state = largeListState, modifier = Modifier.fillMaxSize()) {
-                            itemsIndexed(sheet.rows) { rIdx, rowCells ->
-                                Row(modifier = Modifier.fillMaxWidth()) {
-                                    Box(
-                                        modifier = Modifier
-                                            .width(rowNumWidth)
-                                            .height(40.dp)
-                                            .background(p.surfaceAlt)
-                                            .border(0.5.dp, p.border),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = "${rIdx + 1}",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = p.mute
-                                        )
-                                    }
-                                    Row(modifier = Modifier.horizontalScroll(hScroll)) {
-                                        for (c in 0 until sheet.maxCol) {
-                                            val cell = rowCells.getOrNull(c) ?: SheetCell(rIdx, c, "", null, false, false)
-                                            SpreadsheetGridCell(
-                                                cell = cell,
-                                                rIdx = rIdx,
-                                                isNumericColumn = numericCols.getOrNull(c) == true,
-                                                colWidth = colWidth,
-                                                qLower = qLower,
-                                                isSelected = selectedCell?.row == cell.row && selectedCell?.col == cell.col,
-                                                onClick = { selectedCell = cell }
-                                            )
-                                        }
-                                    }
+                    }
+
+                    // Floating bottom emerald stats pill (centered) + zoom pill (end)
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 14.dp)
+                    ) {
+                        Surface(
+                            color = sheetGreen,
+                            shape = RoundedCornerShape(24.dp),
+                            shadowElevation = 6.dp,
+                            modifier = Modifier.align(Alignment.Center)
+                        ) {
+                            Text(
+                                text = if (isIdLang) "${sheet.maxRow} baris  ·  ${sheet.maxCol} kolom"
+                                else "${sheet.maxRow} rows  ·  ${sheet.maxCol} columns",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
+                            )
+                        }
+                        Surface(
+                            color = Color(0xFF1F2429),
+                            shape = RoundedCornerShape(20.dp),
+                            shadowElevation = 5.dp,
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .clip(RoundedCornerShape(20.dp))
+                                .clickable { zoomScale = 1f }
+                        ) {
+                            Text(
+                                text = "${(zoomScale * 100).roundToInt()}%",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"),
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Full-text Cell Detail Modal
+            val detailCell = cellSheetTarget
+            if (detailCell != null) {
+                val coord = "${SpreadsheetEngine.columnLabel(detailCell.col)}${detailCell.row + 1}"
+                ModalBottomSheet(
+                    onDismissRequest = { cellSheetTarget = null },
+                    containerColor = p.panel
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp)
+                            .navigationBarsPadding(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(color = sheetGreen, shape = RoundedCornerShape(6.dp)) {
+                                Text(coord, color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
+                            }
+                            TextButton(
+                                onClick = {
+                                    clipboard.setText(AnnotatedString(detailCell.displayValue))
+                                    cellSheetTarget = null
                                 }
+                            ) {
+                                Text(strings.copyPageLabel, color = sheetGreen, fontWeight = FontWeight.SemiBold)
                             }
                         }
+                        if (!detailCell.formula.isNullOrBlank()) {
+                            Surface(color = sheetGreenSoft, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                Text(
+                                    text = "=${detailCell.formula}",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                    color = sheetGreen,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
+                        SelectionContainer {
+                            Text(
+                                text = detailCell.displayValue.ifEmpty { strings.emptyCellText },
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = p.ink,
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Whole-Row Detail Modal
+            val rowIdxTarget = rowSheetTargetIdx
+            if (rowIdxTarget != null && rowIdxTarget in sheet.rows.indices) {
+                val targetRow = sheet.rows[rowIdxTarget]
+                val headerRow = sheet.rows.firstOrNull().orEmpty()
+                ModalBottomSheet(
+                    onDismissRequest = { rowSheetTargetIdx = null },
+                    containerColor = p.panel
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 460.dp)
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 20.dp)
+                            .navigationBarsPadding(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (isIdLang) "Baris ${rowIdxTarget + 1}" else "Row ${rowIdxTarget + 1}",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = p.ink
+                            )
+                            TextButton(
+                                onClick = {
+                                    val rowText = (0 until sheet.maxCol).joinToString(" | ") { c ->
+                                        targetRow.getOrNull(c)?.displayValue.orEmpty()
+                                    }
+                                    clipboard.setText(AnnotatedString(rowText))
+                                    rowSheetTargetIdx = null
+                                }
+                            ) {
+                                Text(if (isIdLang) "Salin Baris" else "Copy row", color = sheetGreen, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        HorizontalDivider(color = p.border)
+                        for (c in 0 until sheet.maxCol) {
+                            val colTitle = if (rowIdxTarget > 0) {
+                                headerRow.getOrNull(c)?.displayValue?.takeIf { it.isNotBlank() } ?: SpreadsheetEngine.columnLabel(c)
+                            } else {
+                                SpreadsheetEngine.columnLabel(c)
+                            }
+                            val v = targetRow.getOrNull(c)?.displayValue.orEmpty().ifEmpty { "—" }
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = colTitle,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = sheetGreen,
+                                    modifier = Modifier.width(108.dp)
+                                )
+                                Text(text = v, style = MaterialTheme.typography.bodyMedium, color = p.ink, modifier = Modifier.weight(1f))
+                            }
+                            HorizontalDivider(color = p.border.copy(alpha = 0.45f))
+                        }
+                        Spacer(Modifier.height(10.dp))
                     }
                 }
             }
@@ -2197,41 +2740,46 @@ private fun SpreadsheetGridCell(
     rIdx: Int,
     isNumericColumn: Boolean,
     colWidth: Dp,
+    rowHeight: Dp,
+    zoomScale: Float,
+    accentColor: Color,
     qLower: String,
     isSelected: Boolean,
     onClick: () -> Unit
 ) {
     val p = LocalVsePalette.current
-    val matches = qLower.isNotEmpty() && cell.displayValue.lowercase().contains(qLower)
+    val matches = qLower.isNotEmpty() && cell.displayValue.lowercase(Locale.ROOT).contains(qLower)
     val bg = when {
-        isSelected -> p.accentInk.copy(alpha = 0.14f)
-        matches -> Color(0xFFFDE68A).copy(alpha = if (p.isDark) 0.25f else 0.7f)
-        rIdx == 0 -> p.surfaceAlt.copy(alpha = 0.65f)
+        isSelected -> accentColor.copy(alpha = 0.16f)
+        matches -> Color(0xFFFDE68A).copy(alpha = if (p.isDark) 0.30f else 0.78f)
+        rIdx == 0 -> p.surfaceAlt.copy(alpha = 0.75f)
         rIdx % 2 == 1 -> p.surfaceAlt.copy(alpha = 0.28f)
         else -> p.panel
     }
     val alignRight = cell.isNumeric || (rIdx == 0 && isNumericColumn)
+    val fontSize = (12.5f * zoomScale).coerceIn(8.5f, 17f).sp
     Box(
         modifier = Modifier
             .width(colWidth)
-            .height(40.dp)
+            .height(rowHeight)
             .background(bg)
-            .border(0.5.dp, if (isSelected) p.accentInk else p.border)
+            .border(if (isSelected) 1.5.dp else 0.5.dp, if (isSelected) accentColor else p.border)
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp),
+            .padding(horizontal = (8f * zoomScale).coerceIn(4f, 12f).dp),
         contentAlignment = if (alignRight) Alignment.CenterEnd else Alignment.CenterStart
     ) {
         Text(
             text = cell.displayValue,
             style = if (cell.isNumeric) {
-                MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum")
+                MaterialTheme.typography.labelMedium.copy(fontSize = fontSize, fontFeatureSettings = "tnum")
             } else {
-                MaterialTheme.typography.bodyMedium
+                MaterialTheme.typography.bodyMedium.copy(fontSize = fontSize)
             },
             fontWeight = if (rIdx == 0) FontWeight.SemiBold else FontWeight.Normal,
             color = p.ink,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            lineHeight = fontSize * 1.15f
         )
     }
 }
@@ -2242,22 +2790,26 @@ private fun PresentationReaderView(
     doc: ParsedDocument.PresentationDoc,
     strings: AppStrings,
     showNotesDefault: Boolean = true,
+    isFullscreen: Boolean = false,
+    onToggleFullscreen: () -> Unit = {},
     searchQuery: String = "",
     searchCursor: Int = 0,
     onSearchCount: (Int) -> Unit = {}
 ) {
-    val p = LocalVsePalette.current
+    val isIdLang = strings.pageLabel.equals("hal", ignoreCase = true)
     val scope = rememberCoroutineScope()
     val slideCount = doc.slides.size
+    val stageBg = Color(0xFF111520)
+    val stageChrome = Color(0xFF161B28)
+    val pillAccent = Color(0xFFC2410C)
     var zoom by remember { mutableFloatStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
     var showNotes by rememberSaveable(showNotesDefault) { mutableStateOf(showNotesDefault) }
     val qTrim = searchQuery.trim()
     val qLower = qTrim.lowercase(Locale.ROOT)
 
-    // Collect every slide index containing a match in shapes, tables, OR speaker notes
     val slideMatches = remember(doc.slides, qLower) {
-        if (qLower.isEmpty()) emptyList<Pair<Int, Boolean>>() // (slideIdx, inNotes)
+        if (qLower.isEmpty()) emptyList<Pair<Int, Boolean>>()
         else buildList {
             doc.slides.forEachIndexed { sIdx, slide ->
                 val shapeText = slide.elements.joinToString("\n") { el ->
@@ -2286,7 +2838,7 @@ private fun PresentationReaderView(
         onSearchCount(if (qLower.isEmpty()) 0 else slideMatches.size)
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(modifier = Modifier.fillMaxSize().background(stageBg)) {
         doc.notice?.let {
             Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
                 NoticeBanner(text = strings.localizeSystemMsg(it))
@@ -2297,11 +2849,13 @@ private fun PresentationReaderView(
             ArchivalEmptyStateCard(icon = VseIcons.FileDoc, message = strings.slidesEmptyText)
         } else {
             val pagerState = rememberPagerState(initialPage = 0, pageCount = { slideCount })
+            val thumbListState = rememberLazyListState()
             val currentSlideIdx = pagerState.currentPage
 
             LaunchedEffect(currentSlideIdx) {
                 zoom = 1f
                 pan = Offset.Zero
+                runCatching { thumbListState.animateScrollToItem(currentSlideIdx) }
             }
 
             LaunchedEffect(searchCursor, slideMatches, qLower) {
@@ -2312,219 +2866,312 @@ private fun PresentationReaderView(
                 }
             }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(p.surfaceAlt.copy(alpha = 0.65f))
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = "${strings.slidePrefix} ${currentSlideIdx + 1} / $slideCount",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = p.mute
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (zoom > 1.05f) {
+            // Sleek dark stage top strip
+            if (!isFullscreen) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(stageChrome)
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = if (isIdLang) "Slide ${currentSlideIdx + 1} dari $slideCount"
+                        else "Slide ${currentSlideIdx + 1} of $slideCount",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
+                        color = Color(0xFFE2E8F0)
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (zoom > 1.05f) {
+                            Surface(
+                                color = Color(0xFF283044),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { zoom = 1f; pan = Offset.Zero }
+                            ) {
+                                Text(
+                                    text = "${(zoom * 100).roundToInt()}% · ${if (isIdLang) "Atur ulang" else "Reset"}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
                         Surface(
-                            color = p.panel,
-                            shape = RoundedCornerShape(6.dp),
-                            border = BorderStroke(1.dp, p.border),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .clickable { zoom = 1f; pan = Offset.Zero }
+                            color = if (showNotes) pillAccent else Color(0xFF283044),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { showNotes = !showNotes }
                         ) {
                             Text(
-                                text = "${(zoom * 100).roundToInt()}% · Reset",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = p.ink,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                text = strings.speakerNotes,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                             )
                         }
-                    }
-                    Surface(
-                        color = if (showNotes) p.ink else p.panel,
-                        shape = RoundedCornerShape(6.dp),
-                        border = BorderStroke(1.dp, if (showNotes) p.ink else p.border),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .clickable { showNotes = !showNotes }
-                    ) {
-                        Text(
-                            text = strings.speakerNotes,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (showNotes) p.bg else p.ink,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
+                        Surface(
+                            color = Color(0xFF283044),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).clickable { onToggleFullscreen() }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(ToolIcons.CropFrame, if (isIdLang) "Layar Penuh" else "Fullscreen", tint = Color.White, modifier = Modifier.size(16.dp))
+                            }
+                        }
                     }
                 }
             }
 
-            HorizontalPager(
-                state = pagerState,
-                userScrollEnabled = zoom <= 1.02f,
-                modifier = Modifier.weight(1f)
-            ) { pageIdx ->
-                val currentSlide = doc.slides[pageIdx]
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Box(
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                HorizontalPager(
+                    state = pagerState,
+                    userScrollEnabled = zoom <= 1.02f,
+                    modifier = Modifier.fillMaxSize()
+                ) { pageIdx ->
+                    val currentSlide = doc.slides[pageIdx]
+                    Column(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .clipToBounds()
-                            .pointerInput(pageIdx) {
-                                detectTransformGestures { _, panChange, zoomChange, _ ->
-                                    val next = (zoom * zoomChange).coerceIn(1f, 4f)
-                                    if (next > 1.02f || zoom > 1.02f) {
-                                        zoom = next
-                                        if (next <= 1.02f) {
-                                            pan = Offset.Zero
-                                        } else {
-                                            val maxX = size.width * (next - 1f) * 0.5f
-                                            val maxY = size.height * (next - 1f) * 0.5f
-                                            pan = Offset(
-                                                (pan.x + panChange.x).coerceIn(-maxX, maxX),
-                                                (pan.y + panChange.y).coerceIn(-maxY, maxY)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = if (isFullscreen) 10.dp else 14.dp, vertical = 18.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .graphicsLayer(
-                                    scaleX = zoom,
-                                    scaleY = zoom,
-                                    translationX = pan.x,
-                                    translationY = pan.y
-                                )
+                                .clipToBounds()
+                                .pointerInput(pageIdx) {
+                                    awaitEachGesture {
+                                        awaitFirstDown(requireUnconsumed = false)
+                                        var didPinch = false
+                                        do {
+                                            val ev = awaitPointerEvent()
+                                            val pressedCount = ev.changes.count { it.pressed }
+                                            if (pressedCount >= 2) {
+                                                didPinch = true
+                                                val zChange = ev.calculateZoom()
+                                                val pChange = ev.calculatePan()
+                                                val next = (zoom * zChange).coerceIn(1f, 4f)
+                                                zoom = next
+                                                if (next <= 1.02f) {
+                                                    pan = Offset.Zero
+                                                } else {
+                                                    val maxX = size.width * (next - 1f) * 0.5f
+                                                    val maxY = size.height * (next - 1f) * 0.5f
+                                                    pan = Offset(
+                                                        (pan.x + pChange.x).coerceIn(-maxX, maxX),
+                                                        (pan.y + pChange.y).coerceIn(-maxY, maxY)
+                                                    )
+                                                }
+                                                ev.changes.forEach { if (it.positionChanged()) it.consume() }
+                                            } else if (pressedCount == 1 && (zoom > 1.02f || didPinch)) {
+                                                if (zoom > 1.02f) {
+                                                    val pChange = ev.calculatePan()
+                                                    val maxX = size.width * (zoom - 1f) * 0.5f
+                                                    val maxY = size.height * (zoom - 1f) * 0.5f
+                                                    pan = Offset(
+                                                        (pan.x + pChange.x).coerceIn(-maxX, maxX),
+                                                        (pan.y + pChange.y).coerceIn(-maxY, maxY)
+                                                    )
+                                                }
+                                                ev.changes.forEach { if (it.positionChanged()) it.consume() }
+                                            }
+                                        } while (ev.changes.any { it.pressed })
+                                    }
+                                }
                         ) {
-                            SlideCanvasCard(
-                                slide = currentSlide,
-                                aspectRatio = doc.aspectRatio,
-                                slideWidthPt = doc.slideWidthPt,
-                                searchQuery = qTrim
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .graphicsLayer(
+                                        scaleX = zoom,
+                                        scaleY = zoom,
+                                        translationX = pan.x,
+                                        translationY = pan.y
+                                    )
+                            ) {
+                                SlideCanvasCard(
+                                    slide = currentSlide,
+                                    aspectRatio = doc.aspectRatio,
+                                    slideWidthPt = doc.slideWidthPt,
+                                    searchQuery = qTrim,
+                                    isThumbnail = false
+                                )
+                            }
                         }
-                    }
 
-                    if (showNotes && currentSlide.notes.isNotBlank()) {
-                        Surface(
-                            color = p.panel,
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, p.border),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-                                Box(
-                                    modifier = Modifier
-                                        .width(3.dp)
-                                        .fillMaxHeight()
-                                        .background(p.accentInk)
-                                )
-                                Column(modifier = Modifier.padding(14.dp).weight(1f)) {
-                                    Text(
-                                        text = "${strings.speakerNotes.uppercase(Locale.ROOT)} · ${currentSlide.index}/${doc.slides.size}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = p.mute
-                                    )
-                                    Spacer(Modifier.height(6.dp))
-                                    Text(
-                                        text = applySearchHighlight(AnnotatedString(currentSlide.notes), qTrim),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = p.ink
-                                    )
+                        if (!isFullscreen && showNotes && currentSlide.notes.isNotBlank()) {
+                            Spacer(Modifier.height(14.dp))
+                            Surface(
+                                color = stageChrome,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                                    Box(modifier = Modifier.width(3.dp).fillMaxHeight().background(pillAccent))
+                                    Column(modifier = Modifier.padding(14.dp).weight(1f)) {
+                                        Text(
+                                            text = "${strings.speakerNotes.uppercase(Locale.ROOT)} · ${currentSlide.index}/${doc.slides.size}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color(0xFF94A3B8)
+                                        )
+                                        Spacer(Modifier.height(5.dp))
+                                        Text(
+                                            text = applySearchHighlight(AnnotatedString(currentSlide.notes), qTrim),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = Color(0xFFF1F5F9)
+                                        )
+                                    }
                                 }
                             }
                         }
+                    }
+                }
+
+                if (isFullscreen) {
+                    Surface(
+                        color = Color(0xCC1E293B),
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(14.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .clickable { onToggleFullscreen() }
+                    ) {
+                        Text(
+                            text = if (isIdLang) "Keluar Layar Penuh" else "Exit Fullscreen",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                        )
                     }
                 }
             }
 
-            Surface(color = p.panel) {
-                Column {
-                HorizontalDivider(color = p.border)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(
-                        onClick = { scope.launch { pagerState.animateScrollToPage((currentSlideIdx - 1).coerceAtLeast(0)) } },
-                        enabled = currentSlideIdx > 0,
-                        modifier = Modifier.size(48.dp)
+            // Bottom presentation deck: < Previous | X / Y | Next >  +  Live Thumbnail Filmstrip
+            if (!isFullscreen) {
+                Surface(color = stageChrome) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(
-                            VseIcons.ChevronLeft,
-                            strings.previousPageDesc,
-                            tint = if (currentSlideIdx > 0) p.ink else p.mute.copy(alpha = 0.4f)
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        doc.slides.forEachIndexed { idx, s ->
-                            val active = idx == currentSlideIdx
-                            val pillBg by animateColorAsState(
-                                targetValue = if (active) p.accent else p.surfaceAlt,
-                                animationSpec = tween(180, easing = FastOutSlowInEasing),
-                                label = "slide_tab_bg"
-                            )
-                            val pillBorder by animateColorAsState(
-                                targetValue = if (active) p.accent else p.border,
-                                animationSpec = tween(180, easing = FastOutSlowInEasing),
-                                label = "slide_tab_border"
-                            )
-                            val pillContent by animateColorAsState(
-                                targetValue = if (active) p.onAccent else p.ink,
-                                animationSpec = tween(180, easing = FastOutSlowInEasing),
-                                label = "slide_tab_content"
-                            )
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
                             Surface(
+                                color = if (currentSlideIdx > 0) Color(0xFF283044) else Color(0xFF1C2233),
+                                shape = RoundedCornerShape(22.dp),
                                 modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable { scope.launch { pagerState.animateScrollToPage(idx) } },
-                                color = pillBg,
-                                border = BorderStroke(1.dp, pillBorder),
-                                shape = RoundedCornerShape(8.dp)
+                                    .clip(RoundedCornerShape(22.dp))
+                                    .clickable(enabled = currentSlideIdx > 0) {
+                                        scope.launch { pagerState.animateScrollToPage((currentSlideIdx - 1).coerceAtLeast(0)) }
+                                    }
                             ) {
-                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
+                                ) {
+                                    Icon(
+                                        VseIcons.ChevronLeft,
+                                        null,
+                                        tint = if (currentSlideIdx > 0) Color.White else Color.White.copy(0.32f),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
                                     Text(
-                                        text = "${strings.slidePrefix} ${s.index}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = pillContent
+                                        if (isIdLang) "Sebelum" else "Previous",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = if (currentSlideIdx > 0) Color.White else Color.White.copy(0.32f)
+                                    )
+                                }
+                            }
+
+                            Surface(color = pillAccent, shape = RoundedCornerShape(22.dp)) {
+                                Text(
+                                    text = "${currentSlideIdx + 1} / $slideCount",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"),
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                                )
+                            }
+
+                            Surface(
+                                color = if (currentSlideIdx < doc.slides.lastIndex) pillAccent else Color(0xFF1C2233),
+                                shape = RoundedCornerShape(22.dp),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(22.dp))
+                                    .clickable(enabled = currentSlideIdx < doc.slides.lastIndex) {
+                                        scope.launch { pagerState.animateScrollToPage((currentSlideIdx + 1).coerceAtMost(doc.slides.lastIndex)) }
+                                    }
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
+                                ) {
+                                    Text(
+                                        if (isIdLang) "Lanjut" else "Next",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = if (currentSlideIdx < doc.slides.lastIndex) Color.White else Color.White.copy(0.32f)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Icon(
+                                        VseIcons.ChevronRight,
+                                        null,
+                                        tint = if (currentSlideIdx < doc.slides.lastIndex) Color.White else Color.White.copy(0.32f),
+                                        modifier = Modifier.size(16.dp)
                                     )
                                 }
                             }
                         }
-                    }
 
-                    IconButton(
-                        onClick = { scope.launch { pagerState.animateScrollToPage((currentSlideIdx + 1).coerceAtMost(doc.slides.lastIndex)) } },
-                        enabled = currentSlideIdx < doc.slides.lastIndex,
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(
-                            VseIcons.ChevronRight,
-                            strings.nextPageDesc,
-                            tint = if (currentSlideIdx < doc.slides.lastIndex) p.ink else p.mute.copy(alpha = 0.4f)
-                        )
+                        // Live horizontal mini-slide thumbnail filmstrip
+                        LazyRow(
+                            state = thumbListState,
+                            contentPadding = PaddingValues(horizontal = 14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            itemsIndexed(doc.slides, key = { idx, s -> "${idx}_${s.index}" }) { idx, s ->
+                                val active = idx == currentSlideIdx
+                                Box(
+                                    modifier = Modifier
+                                        .width(108.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .border(
+                                            width = if (active) 2.5.dp else 1.dp,
+                                            color = if (active) pillAccent else Color.White.copy(alpha = 0.2f),
+                                            shape = RoundedCornerShape(8.dp)
+                                        )
+                                        .clickable { scope.launch { pagerState.animateScrollToPage(idx) } }
+                                ) {
+                                    SlideCanvasCard(
+                                        slide = s,
+                                        aspectRatio = doc.aspectRatio,
+                                        slideWidthPt = doc.slideWidthPt,
+                                        searchQuery = "",
+                                        isThumbnail = true
+                                    )
+                                    Surface(
+                                        color = if (active) pillAccent else Color(0xCC111520),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.align(Alignment.BottomStart).padding(5.dp)
+                                    ) {
+                                        Text(
+                                            text = "${idx + 1}",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
-                }
                 }
             }
         }
@@ -2536,15 +3183,26 @@ private fun SlideCanvasCard(
     slide: PresentationSlide,
     aspectRatio: Float,
     slideWidthPt: Float = 960f,
-    searchQuery: String = ""
+    searchQuery: String = "",
+    isThumbnail: Boolean = false
 ) {
-    val p = LocalVsePalette.current
     val slideBg = parseHexColor(slide.backgroundHex) ?: Color.White
     val density = LocalDensity.current
+    val maxImgPx = if (isThumbnail) 360 else 1400
 
-    val bgBmp = remember(slide.index, slide.backgroundImageBytes) {
-        slide.backgroundImageBytes?.let {
-            UniversalFileLoader.decodeSampledBitmap(bytes = it, maxEdgePx = 1400)?.asImageBitmap()
+    val bgBmp by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, slide.index, slide.backgroundImageBytes, maxImgPx) {
+        val bytes = slide.backgroundImageBytes
+        value = if (bytes == null || bytes.isEmpty()) {
+            null
+        } else {
+            val cacheKey = "bg_${slide.index}_${maxImgPx}_${bytes.size}_${bytes.contentHashCode()}"
+            val cached = slideBmpCache.get(cacheKey)?.takeIf { !it.isRecycled }
+            if (cached != null) cached.asImageBitmap()
+            else withContext(Dispatchers.IO) {
+                UniversalFileLoader.decodeSampledBitmap(bytes = bytes, maxEdgePx = maxImgPx)?.also {
+                    slideBmpCache.put(cacheKey, it)
+                }?.asImageBitmap()
+            }
         }
     }
 
@@ -2553,13 +3211,14 @@ private fun SlideCanvasCard(
             .fillMaxWidth()
             .aspectRatio(aspectRatio),
         color = slideBg,
-        shape = RoundedCornerShape(2.dp),
-        border = BorderStroke(1.dp, p.border)
+        shape = RoundedCornerShape(if (isThumbnail) 6.dp else 12.dp),
+        shadowElevation = if (isThumbnail) 0.dp else 8.dp,
+        border = BorderStroke(if (isThumbnail) 0.5.dp else 1.dp, if (isThumbnail) Color.Transparent else Color.White.copy(alpha = 0.14f))
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize().clipToBounds()) {
             if (bgBmp != null) {
                 Image(
-                    bitmap = bgBmp,
+                    bitmap = bgBmp!!,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
@@ -2594,12 +3253,25 @@ private fun SlideCanvasCard(
                 ) {
                     when (elem) {
                         is SlideElement.Picture -> {
-                            val bmp = remember(elem.name, elem.bytes) {
-                                UniversalFileLoader.decodeSampledBitmap(bytes = elem.bytes, maxEdgePx = 1200)?.asImageBitmap()
+                            val picMax = if (isThumbnail) 360 else 1200
+                            val bmp by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, elem.name, elem.bytes, picMax) {
+                                val bytes = elem.bytes
+                                if (bytes.isEmpty()) {
+                                    value = null
+                                } else {
+                                    val cacheKey = "pic_${elem.name}_${picMax}_${bytes.size}_${bytes.contentHashCode()}"
+                                    val cached = slideBmpCache.get(cacheKey)?.takeIf { !it.isRecycled }
+                                    value = if (cached != null) cached.asImageBitmap()
+                                    else withContext(Dispatchers.IO) {
+                                        UniversalFileLoader.decodeSampledBitmap(bytes = bytes, maxEdgePx = picMax)?.also {
+                                            slideBmpCache.put(cacheKey, it)
+                                        }?.asImageBitmap()
+                                    }
+                                }
                             }
-                            if (bmp != null) {
+                            bmp?.let { img ->
                                 Image(
-                                    bitmap = bmp,
+                                    bitmap = img,
                                     contentDescription = elem.name,
                                     contentScale = ContentScale.FillBounds,
                                     modifier = Modifier.fillMaxSize()
@@ -2618,24 +3290,25 @@ private fun SlideCanvasCard(
                                         .border(0.5.dp, Color(0xFFCBD5E1))
                                 ) {
                                     rows.forEachIndexed { rIdx, row ->
-                                        val rowBg = if (rIdx == 0) hdrColor else if (rIdx % 2 == 1) Color.White else Color(0xFFF1F5F9)
-                                        val rowInk = if (rIdx == 0) {
-                                            if (isDarkColor(hdrColor)) Color.White else Color(0xFF141518)
-                                        } else Color(0xFF141518)
+                                        val rowFallbackBg = if (rIdx == 0) hdrColor else if (rIdx % 2 == 1) Color.White else Color(0xFFF1F5F9)
+                                        val rowCellFills = elem.cellFills.getOrNull(rIdx)
                                         Row(modifier = Modifier.fillMaxWidth().weight(1f)) {
                                             for (cIdx in 0 until colCount) {
+                                                val colW = elem.colWidths.getOrNull(cIdx)?.coerceAtLeast(0.02f) ?: (1f / colCount.coerceAtLeast(1))
+                                                val cellBg = rowCellFills?.getOrNull(cIdx)?.let { parseHexColor(it) } ?: rowFallbackBg
+                                                val cellInk = if (isDarkColor(cellBg)) Color.White else Color(0xFF141518)
                                                 Box(
                                                     modifier = Modifier
-                                                        .weight(1f)
+                                                        .weight(colW)
                                                         .fillMaxHeight()
-                                                        .background(rowBg)
+                                                        .background(cellBg)
                                                         .border(0.4.dp, Color(0xFFCBD5E1))
                                                         .padding(horizontal = 3.dp, vertical = 1.dp),
                                                     contentAlignment = Alignment.CenterStart
                                                 ) {
                                                     Text(
                                                         text = applySearchHighlight(AnnotatedString(row.getOrElse(cIdx) { "" }), searchQuery),
-                                                        color = rowInk,
+                                                        color = cellInk,
                                                         fontWeight = if (rIdx == 0) FontWeight.SemiBold else FontWeight.Normal,
                                                         maxLines = 2,
                                                         overflow = TextOverflow.Ellipsis,

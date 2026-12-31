@@ -95,6 +95,9 @@ data class MainUiState(
     val themeMode: AppThemeMode = AppThemeMode.LIGHT,
     val userSettings: UserSettings = UserSettings(),
     val library: List<LibraryEntry> = emptyList(),
+    val deviceDocs: List<LibraryEntry> = emptyList(),
+    val hasAllDocsPermission: Boolean = false,
+    val isScanningDeviceDocs: Boolean = false,
     val trashEntries: List<com.vse.files.data.TrashEntry> = emptyList(),
     val isLibraryLoaded: Boolean = false,
     val searchQuery: String = "",
@@ -119,6 +122,18 @@ data class MainUiState(
     val isLoadingDoc: Boolean = false,
     val toastMessage: String? = null
 ) {
+    val allDocuments: List<LibraryEntry>
+        get() {
+            if (deviceDocs.isEmpty()) return library
+            val vKeys = library.map { com.vse.files.domain.MergedDocKey(it.id, it.title, it.uriString, it.sizeBytes, it.updatedAtMs) }
+            val dKeys = deviceDocs.map { com.vse.files.domain.MergedDocKey(it.id, it.title, it.uriString, it.sizeBytes, it.updatedAtMs) }
+            val keepIds = com.vse.files.domain.DeviceDocFilterRules.mergeAndDedupeIds(vKeys, dKeys)
+            val byId = HashMap<String, LibraryEntry>(library.size + deviceDocs.size)
+            deviceDocs.forEach { byId[it.id] = it }
+            library.forEach { byId[it.id] = it }
+            return keepIds.mapNotNull { byId[it] }
+        }
+
     val filteredLibrary: List<LibraryEntry>
         get() {
             val q = searchQuery.trim().lowercase(Locale.ROOT)
@@ -153,6 +168,7 @@ class VseViewModel(application: Application) : AndroidViewModel(application) {
     private val libraryRepo = app.libraryRepository
     private val settingsRepo = app.settingsRepository
     private var previewJob: Job? = null
+    private var deviceScanJob: Job? = null
 
     private val _uiState = MutableStateFlow(
         MainUiState(
@@ -183,7 +199,25 @@ class VseViewModel(application: Application) : AndroidViewModel(application) {
                     library = entries,
                     trashEntries = trash,
                     isLibraryLoaded = true,
+                    hasAllDocsPermission = com.vse.files.data.DeviceDocumentScanner.hasAllFilesAccess(app),
                     toastMessage = recoveryNotice ?: it.toastMessage
+                )
+            }
+            refreshDeviceDocuments()
+        }
+    }
+
+    fun refreshDeviceDocuments() {
+        deviceScanJob?.cancel()
+        val hasPerm = com.vse.files.data.DeviceDocumentScanner.hasAllFilesAccess(app)
+        _uiState.update { it.copy(hasAllDocsPermission = hasPerm, isScanningDeviceDocs = true) }
+        deviceScanJob = viewModelScope.launch {
+            val found = com.vse.files.data.DeviceDocumentScanner.scanDeviceDocuments(app)
+            _uiState.update {
+                it.copy(
+                    deviceDocs = found,
+                    hasAllDocsPermission = com.vse.files.data.DeviceDocumentScanner.hasAllFilesAccess(app),
+                    isScanningDeviceDocs = false
                 )
             }
         }
@@ -1166,7 +1200,8 @@ class VseViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openLibraryEntry(entry: LibraryEntry) {
-        openUriInReader(entry.uriString, entry.title, persistToVault = false)
+        val isDeviceItem = entry.id.startsWith("dev_")
+        openUriInReader(entry.uriString, entry.title, persistToVault = isDeviceItem)
     }
 
     fun openUriForEdit(uriString: String, fileName: String, initialEditTab: Int) {
@@ -1309,8 +1344,37 @@ class VseViewModel(application: Application) : AndroidViewModel(application) {
 
     fun renameEntry(id: String, newTitle: String) {
         viewModelScope.launch {
+            val oldEntry = _uiState.value.library.firstOrNull { it.id == id }
             val updated = libraryRepo.renameEntry(id, newTitle)
-            _uiState.update { it.copy(library = updated) }
+            val newEntry = updated.firstOrNull { it.id == id }
+            _uiState.update { st ->
+                val activeDoc = st.currentDoc
+                val renamedActive = oldEntry != null && newEntry != null && activeDoc != null &&
+                    activeDoc.meta.sourceUri == oldEntry.uriString
+                if (!renamedActive || newEntry == null || activeDoc == null) {
+                    st.copy(library = updated)
+                } else {
+                    val newPath = runCatching { Uri.parse(newEntry.uriString).path }.getOrNull().orEmpty()
+                    val newMeta = activeDoc.meta.copy(fileName = newEntry.title, sourceUri = newEntry.uriString)
+                    val nextDoc = when (activeDoc) {
+                        is ParsedDocument.PdfDoc -> activeDoc.copy(meta = newMeta, localFilePath = newPath.ifBlank { activeDoc.localFilePath })
+                        is ParsedDocument.ImageDoc -> activeDoc.copy(meta = newMeta, localFilePath = newPath.ifBlank { activeDoc.localFilePath })
+                        is ParsedDocument.WordDoc -> activeDoc.copy(meta = newMeta)
+                        is ParsedDocument.SpreadsheetDoc -> activeDoc.copy(meta = newMeta)
+                        is ParsedDocument.PresentationDoc -> activeDoc.copy(meta = newMeta)
+                        is ParsedDocument.TextCodeDoc -> activeDoc.copy(meta = newMeta)
+                        is ParsedDocument.ArchiveDoc -> activeDoc.copy(meta = newMeta)
+                        is ParsedDocument.BinaryFallbackDoc -> activeDoc.copy(meta = newMeta)
+                        is ParsedDocument.LockedDoc -> activeDoc.copy(meta = newMeta, localFilePath = newPath.ifBlank { activeDoc.localFilePath })
+                        is ParsedDocument.ErrorDoc -> activeDoc.copy(meta = newMeta)
+                    }
+                    val nextDest = (st.destination as? AppDestination.Reader)?.copy(
+                        title = newEntry.title,
+                        uriString = newEntry.uriString
+                    ) ?: st.destination
+                    st.copy(library = updated, currentDoc = nextDoc, destination = nextDest)
+                }
+            }
         }
     }
 

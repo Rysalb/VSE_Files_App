@@ -6,4 +6,13 @@
     <cache-path
         name="exports"
         path="exports/" />
+    <cache-path
+        name="opened_docs"
+        path="opened_docs/" />
+    <cache-path
+        name="archive_entries"
+        path="archive_entries/" />
+    <external-path
+        name="external_files"
+        path="." />
 </paths>

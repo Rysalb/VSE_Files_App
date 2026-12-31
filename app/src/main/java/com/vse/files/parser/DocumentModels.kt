@@ -75,13 +75,50 @@ sealed interface WordBlock {
     }
 }
 
+enum class CellBorderKind { NONE, THIN, MEDIUM, THICK, DOUBLE, DASHED, DOTTED, HAIR }
+
+data class SheetBorderEdge(
+    val kind: CellBorderKind = CellBorderKind.NONE,
+    val colorHex: String? = null
+)
+
+data class SheetCellBorders(
+    val left: SheetBorderEdge = SheetBorderEdge(),
+    val top: SheetBorderEdge = SheetBorderEdge(),
+    val right: SheetBorderEdge = SheetBorderEdge(),
+    val bottom: SheetBorderEdge = SheetBorderEdge()
+)
+
+data class SheetCellStyle(
+    val fillHex: String? = null,
+    val fontColorHex: String? = null,
+    val fontSizePt: Float = 10f,
+    val bold: Boolean = false,
+    val italic: Boolean = false,
+    val underline: Boolean = false,
+    val strike: Boolean = false,
+    val hAlign: String = "", // "", "left", "center", "right", "justify", "fill"
+    val vAlign: String = "bottom", // "top", "center", "bottom"
+    val wrapText: Boolean = false,
+    val borders: SheetCellBorders? = null
+)
+
+data class MergedRange(
+    val startRow: Int,
+    val startCol: Int,
+    val endRow: Int,
+    val endCol: Int
+)
+
 data class SheetCell(
     val row: Int,
     val col: Int,
     val displayValue: String,
     val formula: String? = null,
     val isHeader: Boolean = false,
-    val isNumeric: Boolean = false
+    val isNumeric: Boolean = false,
+    val styleIndex: Int = -1,
+    val hyperlink: String? = null
 )
 
 data class SheetData(
@@ -90,8 +127,24 @@ data class SheetData(
     val maxCol: Int,
     val rows: List<List<SheetCell>>,
     val columnWidths: List<Float> = emptyList(),
-    val truncated: Boolean = false
-)
+    val truncated: Boolean = false,
+    val rowHeights: List<Float> = emptyList(),
+    val mergedCells: List<MergedRange> = emptyList(),
+    val styles: List<SheetCellStyle> = emptyList(),
+    val freezeRows: Int = 0,
+    val freezeCols: Int = 0,
+    val showGridlines: Boolean = true,
+    val sparseCells: Map<Long, SheetCell> = emptyMap(),
+    val hyperlinkCount: Int = 0
+) {
+    fun cellAt(row: Int, col: Int): SheetCell? {
+        if (sparseCells.isNotEmpty()) {
+            val key = (row.toLong() shl 32) or (col.toLong() and 0xFFFFFFFFL)
+            return sparseCells[key]
+        }
+        return rows.getOrNull(row)?.getOrNull(col)
+    }
+}
 
 sealed interface SlideElement {
     val normX: Float

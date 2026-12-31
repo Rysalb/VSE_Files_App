@@ -48,16 +48,24 @@ object SpreadsheetEngine {
         return sb.reverse().toString()
     }
 
+    private fun stripFormatLiterals(formatCode: String): String {
+        return formatCode
+            .replace(Regex("\\\\."), "")
+            .replace(Regex("\"[^\"]*\""), "")
+            .replace(Regex("\\[[^\\]]*\\]"), "")
+            .replace(Regex("_."), "")
+    }
+
     fun isDateFormatId(numFmtId: Int, formatCode: String?): Boolean {
         if (numFmtId in 14..22 || numFmtId in 45..47) return true
         val code = formatCode?.lowercase(Locale.ROOT) ?: return false
-        val stripped = code.replace(Regex("\"[^\"]*\""), "")
-            .replace(Regex("\\[[^\\]]*\\]"), "")
+        val stripped = stripFormatLiterals(code)
         return stripped.contains("yy") || stripped.contains("dd") ||
             (stripped.contains("mm") && (stripped.contains("/") || stripped.contains("-") || stripped.contains(":")))
     }
 
     fun formatNumericCell(raw: String, numFmtId: Int = 0, formatCode: String? = null): String {
+        if (numFmtId == 49) return raw
         val d = raw.toDoubleOrNull() ?: return raw
         if (!d.isFinite()) return raw
 
@@ -74,8 +82,11 @@ object SpreadsheetEngine {
             }
         }
 
-        if (formatCode != null && formatCode.contains('%')) {
-            val pct = String.format(Locale.ROOT, "%.1f", d * 100.0).removeSuffix(".0")
+        val strippedFmt = formatCode?.let { stripFormatLiterals(it) }
+        val isPct = numFmtId == 9 || numFmtId == 10 || (strippedFmt != null && strippedFmt.contains('%'))
+        if (isPct) {
+            val decimals = if (numFmtId == 10 || (strippedFmt != null && strippedFmt.contains(".00%"))) 2 else 1
+            val pct = String.format(Locale.ROOT, "%.${decimals}f", d * 100.0).trimEnd('0').trimEnd('.')
             return "$pct%"
         }
 

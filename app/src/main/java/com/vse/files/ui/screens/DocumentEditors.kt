@@ -1819,6 +1819,7 @@ fun SpreadsheetEditorView(
 ) {
     val p = LocalVsePalette.current
     val view = LocalView.current
+    val isId = strings.pageLabel.equals("hal", ignoreCase = true)
     var editableSheets by remember(doc) {
         val base = doc.sheets.ifEmpty {
             listOf(SheetData("Sheet1", 1, 1, listOf(listOf(SheetCell(0, 0, "")))))
@@ -1827,16 +1828,24 @@ fun SpreadsheetEditorView(
     }
     var activeIdx by remember(doc) { mutableIntStateOf(0) }
     val activeSheet = editableSheets.getOrNull(activeIdx) ?: editableSheets.first()
+    val hasRichWorkbookFormatting = remember(doc) {
+        doc.sheets.any { s ->
+            s.styles.any { st -> st.fillHex != null || st.borders != null } ||
+                s.mergedCells.isNotEmpty() || s.hyperlinkCount > 0 ||
+                s.freezeRows > 0 || s.freezeCols > 0
+        }
+    }
+    val isSparseReadOnly = activeSheet.rows.isEmpty() && activeSheet.sparseCells.isNotEmpty()
     var selRow by remember(doc, activeIdx) { mutableIntStateOf(0) }
     var selCol by remember(doc, activeIdx) { mutableIntStateOf(0) }
-    val selCell = activeSheet.rows.getOrNull(selRow)?.getOrNull(selCol)
+    val selCell = activeSheet.cellAt(selRow, selCol)
     val initialCellExpr = if (selCell?.formula != null) "=${selCell.formula}" else selCell?.displayValue.orEmpty()
     var cellInput by remember(selRow, selCol, activeIdx, selCell) {
         mutableStateOf(initialCellExpr)
     }
 
     fun updateActiveCell(rawValue: String) {
-        if (rawValue == initialCellExpr) return
+        if (isSparseReadOnly || rawValue == initialCellExpr) return
         val trimmed = rawValue.trim()
         val updatedRows = activeSheet.rows.mapIndexed { r, row ->
             if (r != selRow) row
@@ -1845,10 +1854,10 @@ fun SpreadsheetEditorView(
                 if (c != selCol) old
                 else if (trimmed.startsWith("=")) {
                     val fBody = trimmed.removePrefix("=")
-                    SheetCell(r, c, "", formula = fBody, isNumeric = true)
+                    old.copy(displayValue = "", formula = fBody, isNumeric = true)
                 } else {
                     val isNum = trimmed.toDoubleOrNull() != null
-                    SheetCell(r, c, rawValue, formula = null, isNumeric = isNum)
+                    old.copy(displayValue = rawValue, formula = null, isNumeric = isNum)
                 }
             }
         }
@@ -1890,6 +1899,67 @@ fun SpreadsheetEditorView(
                     }
                 }
             }
+        }
+
+        if (hasRichWorkbookFormatting) {
+            Surface(
+                color = if (p.isDark) Color(0xFF2B2418) else Color(0xFFFFF8E1),
+                border = BorderStroke(1.dp, if (p.isDark) Color(0xFF785A1D) else Color(0xFFF59E0B).copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(VseIcons.Warning, null, tint = if (p.isDark) Color(0xFFFBBF24) else Color(0xFFB45309), modifier = Modifier.size(16.dp))
+                    Text(
+                        text = if (isId) {
+                            "Menyimpan edit sel akan menulis ulang file XLSX polos (warna, garis border, sel gabungan, tautan & freeze pane belum dipertahankan)."
+                        } else {
+                            "Saving cell edits writes a plain XLSX (colors, borders, merges, hyperlinks & freeze panes are not preserved on save)."
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (p.isDark) Color(0xFFFDE68A) else Color(0xFF78350F)
+                    )
+                }
+            }
+        }
+
+        if (isSparseReadOnly) {
+            Box(
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    color = p.panel,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, p.border)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(VseIcons.Warning, null, tint = p.accentInk, modifier = Modifier.size(28.dp))
+                        Text(
+                            text = if (isId) "Sheet terlalu besar untuk editor mobile" else "Sheet too large for mobile cell editor",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = p.ink
+                        )
+                        Text(
+                            text = if (isId) {
+                                "Sheet ini (${activeSheet.maxRow} × ${activeSheet.maxCol}) melebihi batas aman 25.000 sel padat untuk pengeditan di HP. Gunakan mode Baca untuk melihat, zoom, dan mencari teks."
+                            } else {
+                                "This sheet (${activeSheet.maxRow} × ${activeSheet.maxCol}) exceeds the 25,000-cell safe editing cap on mobile. Use Read mode to view, zoom, and search."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = p.mute
+                        )
+                    }
+                }
+            }
+            return@Column
         }
 
         Surface(color = p.panel) {

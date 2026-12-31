@@ -570,7 +570,8 @@ object OoxmlParsers {
             )
 
         val sharedStrings = parseSharedStrings(zip.entries["xl/sharedStrings.xml"])
-        val styles = parseXlsxStyles(zip.entries["xl/styles.xml"])
+        val themeColors = parseThemeColors(zip.entries["xl/theme/theme1.xml"])
+        val styles = parseXlsxStyles(zip.entries["xl/styles.xml"], themeColors)
         val wbRels = parseRels(zip.entries["xl/_rels/workbook.xml.rels"])
 
         val sheetDescriptors = ArrayList<Pair<String, String>>()
@@ -597,7 +598,10 @@ object OoxmlParsers {
             if (xml == null) {
                 SheetData(name = name, maxRow = 0, maxCol = 0, rows = emptyList())
             } else {
-                parseXlsxSheet(name, xml, sharedStrings, styles)
+                val fileName = path.substringAfterLast('/')
+                val dir = path.substringBeforeLast('/', "xl/worksheets")
+                val sheetRels = parseRels(zip.entries["$dir/_rels/$fileName.rels"])
+                parseXlsxSheet(name, xml, sharedStrings, styles, sheetRels)
             }
         }
 
@@ -640,37 +644,248 @@ object OoxmlParsers {
         return list
     }
 
-    private data class XlsxStyles(
-        val customNumFmts: Map<Int, String>,
-        val xfNumFmtIds: List<Int>
+    private data class XlsxFontSpec(
+        val sizePt: Float = 10f,
+        val bold: Boolean = false,
+        val italic: Boolean = false,
+        val underline: Boolean = false,
+        val strike: Boolean = false,
+        val colorHex: String? = null
     )
 
-    private fun parseXlsxStyles(bytes: ByteArray?): XlsxStyles {
-        if (bytes == null) return XlsxStyles(emptyMap(), emptyList())
+    private data class XlsxStyles(
+        val customNumFmts: Map<Int, String>,
+        val xfNumFmtIds: List<Int>,
+        val resolvedStyles: List<SheetCellStyle>
+    )
+
+    private fun parseBorderKind(raw: String?): CellBorderKind = when (raw?.lowercase()) {
+        "thin" -> CellBorderKind.THIN
+        "medium", "mediumdashed", "mediumdashdot", "mediumdashdotdot", "slantdashdot" -> CellBorderKind.MEDIUM
+        "thick" -> CellBorderKind.THICK
+        "double" -> CellBorderKind.DOUBLE
+        "dashed", "dashdot", "dashdotdot" -> CellBorderKind.DASHED
+        "dotted" -> CellBorderKind.DOTTED
+        "hair" -> CellBorderKind.HAIR
+        else -> CellBorderKind.NONE
+    }
+
+    private fun attrBoolOn(attrs: Map<String, String>): Boolean {
+        val v = attrs["val"]?.lowercase()
+        return v == null || (v != "0" && v != "false" && v != "none")
+    }
+
+    private fun resolveXmlColor(attrs: Map<String, String>, themeColors: Map<String, String>): String? {
+        if (attrs["auto"] == "1") return null
+        return com.vse.files.domain.XlsxColorRules.resolveColor(
+            rgb = attrs["rgb"],
+            themeIndex = attrs["theme"]?.toIntOrNull(),
+            indexed = attrs["indexed"]?.toIntOrNull(),
+            tint = attrs["tint"]?.toFloatOrNull(),
+            themeColors = themeColors
+        )
+    }
+
+    private fun parseXlsxStyles(bytes: ByteArray?, themeColors: Map<String, String>): XlsxStyles {
+        if (bytes == null) return XlsxStyles(emptyMap(), emptyList(), emptyList())
         val fmts = HashMap<Int, String>()
         val xfs = ArrayList<Int>()
+        val resolvedStyles = ArrayList<SheetCellStyle>()
+        val fonts = ArrayList<XlsxFontSpec>()
+        val fills = ArrayList<String?>()
+        val borders = ArrayList<SheetCellBorders?>()
+
+        var inNumFmts = false
+        var inFonts = false
+        var inFont = false
+        var fSize = 10f; var fBold = false; var fItalic = false; var fUnder = false; var fStrike = false; var fColor: String? = null
+
+        var inFills = false
+        var inFill = false
+        var patternSolid = false
+        var fillFgHex: String? = null
+
+        var inBorders = false
+        var inBorder = false
+        var curEdgeName = ""
+        var bLeft = SheetBorderEdge(); var bTop = SheetBorderEdge(); var bRight = SheetBorderEdge(); var bBottom = SheetBorderEdge()
+        var curEdgeKind = CellBorderKind.NONE
+        var curEdgeColor: String? = null
+
         var inCellXfs = false
+        var inXf = false
+        var xfNumFmt = 0; var xfFontId = 0; var xfFillId = 0; var xfBorderId = 0
+        var xfApplyFont = true; var xfApplyFill = true; var xfApplyBorder = true; var xfApplyAlign = true
+        var xfHAlign = ""; var xfVAlign = "bottom"; var xfWrap = false
+
+        fun flagNotDisabled(attrs: Map<String, String>, key: String): Boolean {
+            val v = attrs[key]?.lowercase() ?: return true
+            return v != "0" && v != "false"
+        }
 
         MiniXmlPull.parseStreaming(bytes.decodeToString()) { tok ->
             when (tok) {
                 is XmlToken.StartTag -> when (tok.localName) {
-                    "numFmt" -> {
+                    "numFmts" -> if (!tok.isSelfClosing) inNumFmts = true
+                    "numFmt" -> if (inNumFmts) {
                         val id = tok.attributes["numFmtId"]?.toIntOrNull()
                         val code = tok.attributes["formatCode"]
                         if (id != null && code != null) fmts[id] = code
                     }
+                    "fonts" -> if (!tok.isSelfClosing) inFonts = true
+                    "font" -> if (inFonts) {
+                        if (tok.isSelfClosing) {
+                            fonts.add(XlsxFontSpec())
+                        } else {
+                            inFont = true
+                            fSize = 10f; fBold = false; fItalic = false; fUnder = false; fStrike = false; fColor = null
+                        }
+                    }
+                    "sz" -> if (inFont) tok.attributes["val"]?.toFloatOrNull()?.takeIf { it in 5f..72f }?.let { fSize = it }
+                    "b" -> if (inFont) fBold = attrBoolOn(tok.attributes)
+                    "i" -> if (inFont) fItalic = attrBoolOn(tok.attributes)
+                    "u" -> if (inFont) fUnder = attrBoolOn(tok.attributes)
+                    "strike" -> if (inFont) fStrike = attrBoolOn(tok.attributes)
+                    "color" -> {
+                        val hex = resolveXmlColor(tok.attributes, themeColors)
+                        when {
+                            inFont -> fColor = hex
+                            inBorder && curEdgeName.isNotEmpty() -> curEdgeColor = hex
+                        }
+                    }
+                    "fills" -> if (!tok.isSelfClosing) inFills = true
+                    "fill" -> if (inFills) {
+                        if (tok.isSelfClosing) {
+                            fills.add(null)
+                        } else {
+                            inFill = true; patternSolid = false; fillFgHex = null
+                        }
+                    }
+                    "patternFill" -> if (inFill) {
+                        patternSolid = tok.attributes["patternType"].equals("solid", ignoreCase = true)
+                    }
+                    "fgColor" -> if (inFill && patternSolid) {
+                        fillFgHex = resolveXmlColor(tok.attributes, themeColors)
+                    }
+                    "borders" -> if (!tok.isSelfClosing) inBorders = true
+                    "border" -> if (inBorders) {
+                        bLeft = SheetBorderEdge(); bTop = SheetBorderEdge(); bRight = SheetBorderEdge(); bBottom = SheetBorderEdge()
+                        curEdgeName = ""
+                        if (tok.isSelfClosing) borders.add(null) else inBorder = true
+                    }
+                    "left", "right", "top", "bottom" -> if (inBorder) {
+                        curEdgeKind = parseBorderKind(tok.attributes["style"])
+                        curEdgeColor = null
+                        if (tok.isSelfClosing) {
+                            val e = SheetBorderEdge(curEdgeKind, null)
+                            when (tok.localName) {
+                                "left" -> bLeft = e
+                                "right" -> bRight = e
+                                "top" -> bTop = e
+                                "bottom" -> bBottom = e
+                            }
+                            curEdgeName = ""
+                        } else {
+                            curEdgeName = tok.localName
+                        }
+                    }
                     "cellXfs" -> if (!tok.isSelfClosing) inCellXfs = true
                     "xf" -> if (inCellXfs) {
-                        xfs.add(tok.attributes["numFmtId"]?.toIntOrNull() ?: 0)
+                        xfNumFmt = tok.attributes["numFmtId"]?.toIntOrNull() ?: 0
+                        xfFontId = tok.attributes["fontId"]?.toIntOrNull() ?: 0
+                        xfFillId = tok.attributes["fillId"]?.toIntOrNull() ?: 0
+                        xfBorderId = tok.attributes["borderId"]?.toIntOrNull() ?: 0
+                        xfApplyFont = flagNotDisabled(tok.attributes, "applyFont")
+                        xfApplyFill = flagNotDisabled(tok.attributes, "applyFill")
+                        xfApplyBorder = flagNotDisabled(tok.attributes, "applyBorder")
+                        xfApplyAlign = flagNotDisabled(tok.attributes, "applyAlignment")
+                        xfHAlign = ""; xfVAlign = "bottom"; xfWrap = false
+                        if (tok.isSelfClosing) {
+                            xfs.add(xfNumFmt)
+                            val f = if (xfApplyFont) (fonts.getOrNull(xfFontId) ?: XlsxFontSpec()) else XlsxFontSpec()
+                            resolvedStyles.add(
+                                SheetCellStyle(
+                                    fillHex = if (xfApplyFill) fills.getOrNull(xfFillId) else null,
+                                    fontColorHex = f.colorHex,
+                                    fontSizePt = f.sizePt,
+                                    bold = f.bold,
+                                    italic = f.italic,
+                                    underline = f.underline,
+                                    strike = f.strike,
+                                    borders = if (xfApplyBorder) borders.getOrNull(xfBorderId) else null
+                                )
+                            )
+                        } else {
+                            inXf = true
+                        }
+                    }
+                    "alignment" -> if (inXf && xfApplyAlign) {
+                        xfHAlign = tok.attributes["horizontal"]?.lowercase().orEmpty()
+                        xfVAlign = tok.attributes["vertical"]?.lowercase().orEmpty().ifBlank { "bottom" }
+                        val w = tok.attributes["wrapText"]
+                        xfWrap = w == "1" || w.equals("true", ignoreCase = true)
                     }
                 }
-                is XmlToken.EndTag -> if (tok.localName == "cellXfs") {
-                    inCellXfs = false
+                is XmlToken.EndTag -> when (tok.localName) {
+                    "numFmts" -> inNumFmts = false
+                    "font" -> if (inFont) {
+                        fonts.add(XlsxFontSpec(fSize, fBold, fItalic, fUnder, fStrike, fColor))
+                        inFont = false
+                    }
+                    "fonts" -> inFonts = false
+                    "fill" -> if (inFill) {
+                        fills.add(if (patternSolid) fillFgHex else null)
+                        inFill = false
+                    }
+                    "fills" -> inFills = false
+                    "left", "right", "top", "bottom" -> if (inBorder && curEdgeName == tok.localName) {
+                        val e = SheetBorderEdge(curEdgeKind, curEdgeColor)
+                        when (tok.localName) {
+                            "left" -> bLeft = e
+                            "right" -> bRight = e
+                            "top" -> bTop = e
+                            "bottom" -> bBottom = e
+                        }
+                        curEdgeName = ""
+                    }
+                    "border" -> if (inBorder) {
+                        val hasAny = bLeft.kind != CellBorderKind.NONE || bTop.kind != CellBorderKind.NONE ||
+                            bRight.kind != CellBorderKind.NONE || bBottom.kind != CellBorderKind.NONE
+                        borders.add(if (hasAny) SheetCellBorders(bLeft, bTop, bRight, bBottom) else null)
+                        inBorder = false
+                    }
+                    "borders" -> inBorders = false
+                    "xf" -> if (inXf) {
+                        xfs.add(xfNumFmt)
+                        val f = if (xfApplyFont) (fonts.getOrNull(xfFontId) ?: XlsxFontSpec()) else XlsxFontSpec()
+                        resolvedStyles.add(
+                            SheetCellStyle(
+                                fillHex = if (xfApplyFill) fills.getOrNull(xfFillId) else null,
+                                fontColorHex = f.colorHex,
+                                fontSizePt = f.sizePt,
+                                bold = f.bold,
+                                italic = f.italic,
+                                underline = f.underline,
+                                strike = f.strike,
+                                hAlign = if (xfApplyAlign) xfHAlign else "",
+                                vAlign = if (xfApplyAlign) xfVAlign else "bottom",
+                                wrapText = if (xfApplyAlign) xfWrap else false,
+                                borders = if (xfApplyBorder) borders.getOrNull(xfBorderId) else null
+                            )
+                        )
+                        inXf = false
+                    }
+                    "cellXfs" -> inCellXfs = false
                 }
                 else -> Unit
             }
         }
-        return XlsxStyles(fmts, xfs)
+        return XlsxStyles(fmts, xfs, resolvedStyles)
+    }
+
+    private fun hasVisibleCellStyle(style: SheetCellStyle?): Boolean {
+        if (style == null) return false
+        return style.fillHex != null || style.borders != null
     }
 
     private fun parseXlsxSheet(
@@ -678,10 +893,19 @@ object OoxmlParsers {
         xml: String,
         sharedStrings: List<String>,
         styles: XlsxStyles,
+        sheetRels: Map<String, String> = emptyMap(),
         maxRows: Int = 4000,
         maxCols: Int = 150
     ): SheetData {
         val sparseCells = HashMap<Long, SheetCell>()
+        val colWidthsDp = HashMap<Int, Float>()
+        val rowHeightsDp = HashMap<Int, Float>()
+        val rawMerges = ArrayList<Pair<Pair<Int, Int>, Pair<Int, Int>>>()
+        val hyperlinks = HashMap<Long, String>()
+
+        var showGridlines = true
+        var freezeRows = 0
+        var freezeCols = 0
         var maxRowSeen = -1
         var maxColSeen = -1
         var autoRow = 0
@@ -692,7 +916,7 @@ object OoxmlParsers {
         var cellRow = 0
         var cellCol = 0
         var cellType = ""
-        var styleIdx = 0
+        var styleIdx = -1
         var inV = false
         var inF = false
         var inIsT = false
@@ -700,13 +924,94 @@ object OoxmlParsers {
         val fBuf = StringBuilder()
         val isBuf = StringBuilder()
 
+        fun commitCell(rawV: String, formula: String?, isSelfClosedStyled: Boolean) {
+            var isNum = false
+            val display = if (isSelfClosedStyled) {
+                ""
+            } else {
+                when (cellType) {
+                    "s" -> {
+                        val idx = rawV.trim().toIntOrNull()
+                        if (idx != null && idx in sharedStrings.indices) sharedStrings[idx] else rawV
+                    }
+                    "inlineStr" -> isBuf.toString()
+                    "str", "e" -> rawV
+                    "b" -> if (rawV.trim() == "1") "TRUE" else "FALSE"
+                    else -> {
+                        if (rawV.isNotEmpty()) {
+                            val fmtId = styles.xfNumFmtIds.getOrNull(styleIdx) ?: 0
+                            val fmtCode = styles.customNumFmts[fmtId]
+                            val isDate = SpreadsheetEngine.isDateFormatId(fmtId, fmtCode)
+                            isNum = !isDate && rawV.toDoubleOrNull() != null
+                            SpreadsheetEngine.formatNumericCell(rawV, fmtId, fmtCode)
+                        } else {
+                            ""
+                        }
+                    }
+                }
+            }
+            val cellStyle = if (styleIdx in styles.resolvedStyles.indices) styles.resolvedStyles[styleIdx] else null
+            val keepEmptyStyled = display.isEmpty() && formula == null && hasVisibleCellStyle(cellStyle)
+            if (display.isNotEmpty() || formula != null || keepEmptyStyled) {
+                val key = (cellRow.toLong() shl 32) or (cellCol.toLong() and 0xFFFFFFFFL)
+                val trimmedDisp = display.trim()
+                val autoLink = if (
+                    (trimmedDisp.startsWith("https://", true) || trimmedDisp.startsWith("http://", true)) &&
+                    trimmedDisp.none { it.isWhitespace() }
+                ) trimmedDisp else null
+                sparseCells[key] = SheetCell(
+                    row = cellRow,
+                    col = cellCol,
+                    displayValue = display,
+                    formula = formula,
+                    isHeader = cellRow == 0,
+                    isNumeric = isNum,
+                    styleIndex = if (styleIdx in styles.resolvedStyles.indices) styleIdx else -1,
+                    hyperlink = autoLink
+                )
+                maxRowSeen = max(maxRowSeen, cellRow)
+                maxColSeen = max(maxColSeen, cellCol)
+            }
+        }
+
         MiniXmlPull.parseStreaming(xml) { tok ->
             when (tok) {
                 is XmlToken.StartTag -> when (tok.localName) {
+                    "sheetView" -> {
+                        val gl = tok.attributes["showGridLines"]
+                        if (gl == "0" || gl.equals("false", true)) showGridlines = false
+                    }
+                    "pane" -> {
+                        if (tok.attributes["state"].equals("frozen", true) || tok.attributes["state"].equals("frozenSplit", true)) {
+                            freezeCols = (tok.attributes["xSplit"]?.toFloatOrNull()?.toInt() ?: 0).coerceIn(0, 10)
+                            freezeRows = (tok.attributes["ySplit"]?.toFloatOrNull()?.toInt() ?: 0).coerceIn(0, 15)
+                        }
+                    }
+                    "col" -> {
+                        val minC = (tok.attributes["min"]?.toIntOrNull() ?: 1) - 1
+                        val maxC = (tok.attributes["max"]?.toIntOrNull() ?: (minC + 1)) - 1
+                        val hidden = tok.attributes["hidden"] == "1" || tok.attributes["hidden"].equals("true", true)
+                        val wRaw = tok.attributes["width"]?.toFloatOrNull()
+                        val wDp = when {
+                            hidden || (wRaw != null && wRaw <= 0f) -> 0f
+                            wRaw != null && wRaw > 0f -> (wRaw * 7.2f + 6f).coerceIn(22f, 520f)
+                            else -> null
+                        }
+                        if (wDp != null && minC >= 0) {
+                            val hi = maxC.coerceAtMost(maxCols - 1)
+                            for (c in minC..hi) colWidthsDp[c] = wDp
+                        }
+                    }
                     "row" -> {
                         val r = tok.attributes["r"]?.toIntOrNull()
                         autoRow = if (r != null && r > 0) r - 1 else autoRow
                         autoCol = 0
+                        val hidden = tok.attributes["hidden"] == "1" || tok.attributes["hidden"].equals("true", true)
+                        val htRaw = tok.attributes["ht"]?.toFloatOrNull()
+                        if (autoRow in 0 until maxRows) {
+                            if (hidden || (htRaw != null && htRaw <= 0f)) rowHeightsDp[autoRow] = 0f
+                            else if (htRaw != null && htRaw > 0f) rowHeightsDp[autoRow] = (htRaw * 1.33f).coerceIn(13f, 280f)
+                        }
                     }
                     "c" -> {
                         val ref = tok.attributes["r"]
@@ -715,20 +1020,59 @@ object OoxmlParsers {
                         cellCol = coords?.second ?: autoCol
                         autoCol = cellCol + 1
                         if (cellRow >= maxRows || cellCol >= maxCols) {
-                            truncated = true
+                            val candStyle = tok.attributes["s"]?.toIntOrNull() ?: -1
+                            if (!tok.isSelfClosing || hasVisibleCellStyle(styles.resolvedStyles.getOrNull(candStyle))) {
+                                truncated = true
+                            }
                             inCell = false
                         } else {
-                            inCell = !tok.isSelfClosing
                             cellType = tok.attributes["t"] ?: ""
-                            styleIdx = tok.attributes["s"]?.toIntOrNull() ?: 0
-                            vBuf.clear()
-                            fBuf.clear()
-                            isBuf.clear()
+                            styleIdx = tok.attributes["s"]?.toIntOrNull() ?: -1
+                            vBuf.clear(); fBuf.clear(); isBuf.clear()
+                            if (tok.isSelfClosing) {
+                                commitCell("", null, isSelfClosedStyled = true)
+                                inCell = false
+                            } else {
+                                inCell = true
+                            }
                         }
                     }
                     "v" -> if (inCell && !tok.isSelfClosing) inV = true
                     "f" -> if (inCell && !tok.isSelfClosing) inF = true
                     "t" -> if (inCell && cellType == "inlineStr" && !tok.isSelfClosing) inIsT = true
+                    "mergeCell" -> {
+                        val ref = tok.attributes["ref"].orEmpty()
+                        val parts = ref.split(':')
+                        if (parts.size == 2) {
+                            val a = SpreadsheetEngine.parseCellRef(parts[0].trim())
+                            val b = SpreadsheetEngine.parseCellRef(parts[1].trim())
+                            if (a != null && b != null) rawMerges.add(a to b)
+                        }
+                    }
+                    "hyperlink" -> {
+                        val refRaw = tok.attributes["ref"].orEmpty().trim()
+                        val rId = tok.attributes["id"] ?: tok.attributes["r:id"]
+                        val url = rId?.let { sheetRels[it] }?.takeIf { it.startsWith("http", true) || it.startsWith("mailto:", true) }
+                        if (url != null && refRaw.isNotEmpty()) {
+                            val parts = refRaw.split(':')
+                            val a = SpreadsheetEngine.parseCellRef(parts[0].trim())
+                            val b = if (parts.size == 2) SpreadsheetEngine.parseCellRef(parts[1].trim()) else a
+                            if (a != null && b != null) {
+                                val sr = minOf(a.first, b.first).coerceIn(0, maxRows - 1)
+                                val er = maxOf(a.first, b.first).coerceIn(0, maxRows - 1)
+                                val sc = minOf(a.second, b.second).coerceIn(0, maxCols - 1)
+                                val ec = maxOf(a.second, b.second).coerceIn(0, maxCols - 1)
+                                var bound = 0
+                                for (hr in sr..er) {
+                                    for (hc in sc..ec) {
+                                        if (bound >= 200) break
+                                        hyperlinks[(hr.toLong() shl 32) or (hc.toLong() and 0xFFFFFFFFL)] = url
+                                        bound++
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 is XmlToken.Text -> if (inCell) {
                     when {
@@ -742,48 +1086,32 @@ object OoxmlParsers {
                     "f" -> inF = false
                     "t" -> inIsT = false
                     "c" -> if (inCell) {
-                        val rawV = vBuf.toString()
-                        val formula = fBuf.toString().ifBlank { null }
-                        var isNum = false
-                        val display = when (cellType) {
-                            "s" -> {
-                                val idx = rawV.trim().toIntOrNull()
-                                if (idx != null && idx in sharedStrings.indices) sharedStrings[idx] else rawV
-                            }
-                            "inlineStr" -> isBuf.toString()
-                            "str", "e" -> rawV
-                            "b" -> if (rawV.trim() == "1") "TRUE" else "FALSE"
-                            else -> {
-                                if (rawV.isNotEmpty()) {
-                                    val fmtId = styles.xfNumFmtIds.getOrNull(styleIdx) ?: 0
-                                    val fmtCode = styles.customNumFmts[fmtId]
-                                    val isDate = SpreadsheetEngine.isDateFormatId(fmtId, fmtCode)
-                                    isNum = !isDate && rawV.toDoubleOrNull() != null
-                                    SpreadsheetEngine.formatNumericCell(rawV, fmtId, fmtCode)
-                                } else {
-                                    ""
-                                }
-                            }
-                        }
-
-                        if (display.isNotEmpty() || formula != null) {
-                            val key = (cellRow.toLong() shl 32) or (cellCol.toLong() and 0xFFFFFFFFL)
-                            sparseCells[key] = SheetCell(
-                                row = cellRow,
-                                col = cellCol,
-                                displayValue = display,
-                                formula = formula,
-                                isHeader = cellRow == 0,
-                                isNumeric = isNum
-                            )
-                            maxRowSeen = max(maxRowSeen, cellRow)
-                            maxColSeen = max(maxColSeen, cellCol)
-                        }
+                        commitCell(vBuf.toString(), fBuf.toString().ifBlank { null }, isSelfClosedStyled = false)
                         inCell = false
                     }
                     "row" -> autoRow++
                 }
             }
+        }
+
+        // Apply explicit worksheet hyperlinks (always overrides autoLink and creates cell if empty)
+        for ((k, url) in hyperlinks) {
+            val prev = sparseCells[k]
+            if (prev != null) {
+                sparseCells[k] = prev.copy(hyperlink = url)
+            } else {
+                val hr = (k ushr 32).toInt()
+                val hc = (k and 0xFFFFFFFFL).toInt()
+                sparseCells[k] = SheetCell(row = hr, col = hc, displayValue = url, isHeader = hr == 0, hyperlink = url)
+                maxRowSeen = max(maxRowSeen, hr)
+                maxColSeen = max(maxColSeen, hc)
+            }
+        }
+
+        // Include merged ranges in sheet extents so title banners never truncate
+        for ((a, b) in rawMerges) {
+            maxRowSeen = max(maxRowSeen, max(a.first, b.first).coerceAtMost(maxRows - 1))
+            maxColSeen = max(maxColSeen, max(a.second, b.second).coerceAtMost(maxCols - 1))
         }
 
         if (maxRowSeen < 0 || maxColSeen < 0) {
@@ -792,24 +1120,47 @@ object OoxmlParsers {
 
         val rowCount = maxRowSeen + 1
         val colCount = maxColSeen + 1
-        val rows = List(rowCount) { r ->
-            List(colCount) { c ->
-                val key = (r.toLong() shl 32) or (c.toLong() and 0xFFFFFFFFL)
-                sparseCells[key] ?: SheetCell(
-                    row = r,
-                    col = c,
-                    displayValue = "",
-                    isHeader = r == 0
-                )
-            }
+        val mergedCells = rawMerges.mapNotNull { (a, b) ->
+            com.vse.files.domain.SpreadsheetViewportMath.normalizeMergeRange(
+                a.first, a.second, b.first, b.second, rowCount, colCount
+            )?.let { MergedRange(it.startRow, it.startCol, it.endRow, it.endCol) }
         }
+
+        val denseCap = 25_000L
+        val useDense = rowCount.toLong() * colCount.toLong() <= denseCap
+        val rows = if (useDense) {
+            List(rowCount) { r ->
+                List(colCount) { c ->
+                    val key = (r.toLong() shl 32) or (c.toLong() and 0xFFFFFFFFL)
+                    sparseCells[key] ?: SheetCell(row = r, col = c, displayValue = "", isHeader = r == 0)
+                }
+            }
+        } else {
+            emptyList()
+        }
+        val linkCount = sparseCells.values.count { !it.hyperlink.isNullOrBlank() }
+        val finalColWidths = if (colWidthsDp.isNotEmpty()) {
+            List(colCount) { c -> colWidthsDp[c] ?: -1f }
+        } else emptyList()
+        val finalRowHeights = if (rowHeightsDp.isNotEmpty()) {
+            List(rowCount) { r -> rowHeightsDp[r] ?: -1f }
+        } else emptyList()
 
         return SheetData(
             name = name,
             maxRow = rowCount,
             maxCol = colCount,
             rows = rows,
-            truncated = truncated
+            columnWidths = finalColWidths,
+            truncated = truncated,
+            rowHeights = finalRowHeights,
+            mergedCells = mergedCells,
+            styles = styles.resolvedStyles,
+            freezeRows = freezeRows.coerceAtMost((rowCount - 1).coerceAtLeast(0)),
+            freezeCols = freezeCols.coerceAtMost((colCount - 1).coerceAtLeast(0)),
+            showGridlines = showGridlines,
+            sparseCells = sparseCells,
+            hyperlinkCount = linkCount
         )
     }
 
